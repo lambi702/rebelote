@@ -3,7 +3,8 @@
 Tournoi de belote en bar (doublettes, 6 à ~64). Même stack et mêmes patterns que `ferme-trophy` (`/opt/ft`). Voir `/root/AGENTS.md` pour le contexte serveur partagé (Caddy, DNS, accès GitHub, persistance tmux).
 
 ## Déploiement
-- Dossier `/opt/rebelote`, repo `lambi702/rebelote`, deploy key comme FT.
+- Dossier `/opt/rebelote`, repo `lambi702/rebelote` (public, comme ferme-trophy). Déployé le 2026-12-09. La clé GitHub du serveur (`/root/.ssh/id_ed25519_github`) est une clé du **compte** lambi702 : elle a déjà accès au dépôt, et GitHub refuse de la rajouter comme deploy key (« key is already in use »).
+- Bloc Caddy ajouté en fin de `/etc/caddy/Caddyfile` (sauvegarde : `/etc/caddy/Caddyfile.bak-2026-12-09-avant-rebelote`), sans `encode` pour ne pas gêner le SSE.
 - Docker Compose `web` + `db` (Postgres 16), **`127.0.0.1:8094:3000`** (8093 est déjà pris par godseye, 8095–8099 par finance/twin). Servi par le Caddy système sur **https://belote.lambi-house.be** (enregistrement A chez Hostinger, voir `/root/AGENTS.md`).
 - `.env` : `DB_PASSWORD`, `JWT_SECRET` (jamais commité, voir `.env.example`).
 - `docker-entrypoint.sh` applique `prisma migrate deploy` puis lance Next. Pas de daemon (contrairement à FT).
