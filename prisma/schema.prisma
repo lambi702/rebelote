@@ -1,0 +1,204 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Phase {
+  SETUP
+  SWISS
+  BRACKETS
+  FINISHED
+}
+
+/// SWISS = La Mêlée ; MAIN = Tableau d'Atout (petite finale incluse, Match.isThirdPlace) ; LOSERS = Tableau de la Rebelote.
+enum Bracket {
+  SWISS
+  MAIN
+  LOSERS
+}
+
+enum MatchStatus {
+  PENDING
+  SUBMITTED
+  DISPUTED
+  VALIDATED
+}
+
+enum TeamStatus {
+  ACTIVE
+  WITHDRAWN
+}
+
+/// Un tournoi = une soirée. Un seul actif (archivedAt null) à la fois ;
+/// « archiver et recommencer » crée une nouvelle ligne.
+model Tournament {
+  id          String    @id @default(cuid())
+  name        String    @default("La Rebelote")
+  subtitle    String    @default("")
+  phase       Phase     @default(SETUP)
+  /// Paramètres §5.1 + cagnotte §7, toujours relus via parseConfig() (zod).
+  config      Json
+  /// Composition des tableaux en prévisualisation : { main: teamId[], losers: teamId[] }.
+  bracketDraft Json?
+  /// Chrono du tour / de la vague en cours (indicatif, pas de coupure auto).
+  timerLabel     String    @default("")
+  timerStartedAt DateTime?
+  timerDurationSec Int     @default(0)
+  timerPausedAt  DateTime?
+  timerPausedSec Int       @default(0)
+  archivedAt  DateTime?
+  createdAt   DateTime  @default(now())
+
+  teams      Team[]
+  rounds     Round[]
+  activities Activity[]
+}
+
+model Team {
+  id           String     @id @default(cuid())
+  tournamentId String
+  tournament   Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  /// Ne change JAMAIS (imprimé sur le QR), même si le nom change.
+  slug         String     @unique
+  /// VOLONTAIREMENT en clair (comme ferme-trophy) : l'organisation doit
+  /// pouvoir le retrouver pour le recommuniquer. Jamais exposé sans auth staff.
+  pin          String
+  name         String     @default("")
+  color        String     @default("#c8102e")
+  suit         String     @default("♠")
+  player1      String     @default("")
+  player2      String     @default("")
+  /// Tirage initial : départage final stable du classement.
+  seedOrder    Int
+  status       TeamStatus @default(ACTIVE)
+  createdAt    DateTime   @default(now())
+
+  matchesA Match[] @relation("TeamA")
+  matchesB Match[] @relation("TeamB")
+
+  @@unique([tournamentId, pin])
+  @@index([tournamentId])
+}
+
+model Round {
+  id           String     @id @default(cuid())
+  tournamentId String
+  tournament   Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  bracket      Bracket
+  /// Tour de Mêlée (1..R), ou tour de tableau (1 = 1er tour) = numéro de vague.
+  number       Int
+  /// null = prévisualisation, invisible du public.
+  publishedAt  DateTime?
+  /// Fenêtre finalement utilisée par l'appariement (Mêlée).
+  windowUsed   Int?
+  createdAt    DateTime   @default(now())
+
+  matches Match[]
+
+  @@unique([tournamentId, bracket, number])
+}
+
+model Match {
+  id         String      @id @default(cuid())
+  roundId    String
+  round      Round       @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  table      Int?
+  teamAId    String?
+  teamA      Team?       @relation("TeamA", fields: [teamAId], references: [id])
+  /// null = exempt (Mêlée) ou participant pas encore connu (tableau).
+  teamBId    String?
+  teamB      Team?       @relation("TeamB", fields: [teamBId], references: [id])
+  /// Reflète l'état courant (proposition ou score validé) ; seul VALIDATED compte.
+  scoreA     Int?
+  scoreB     Int?
+  status     MatchStatus @default(PENDING)
+  isBye      Boolean     @default(false)
+  isForfeit  Boolean     @default(false)
+  isRematch  Boolean     @default(false)
+  isThirdPlace Boolean   @default(false)
+  // Tableaux : position dans l'arbre et propagation.
+  bracketSlot Int?
+  seedA       Int?
+  seedB       Int?
+  nextMatchId String?
+  nextSlot    String?
+  loserNextMatchId String?
+  loserNextSlot    String?
+  /// Option eagerBracket : partie de tableau appelée dès que ses deux
+  /// participants sont connus, sans attendre la publication de sa vague.
+  calledAt    DateTime?
+  submittedAt DateTime?
+  validatedAt DateTime?
+  /// "team:<id>" | "staff:<nom>" | "sim"
+  validatedBy String?
+  updatedAt   DateTime   @updatedAt
+
+  submissions ScoreSubmission[]
+
+  @@index([roundId])
+  @@index([teamAId])
+  @@index([teamBId])
+}
+
+/// Append-only (audit). Rouvrir une partie = soft delete (cancelledAt).
+model ScoreSubmission {
+  id              String    @id @default(cuid())
+  matchId         String
+  match           Match     @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  byTeamId        String?
+  /// Côté de la doublette qui soumet ("A" | "B"), null pour le staff.
+  side            String?
+  byStaff         String?
+  scoreA          Int
+  scoreB          Int
+  /// SUBMIT | CONFIRM | CONTEST | STAFF_SET | FORFEIT | REOPEN
+  kind            String
+  clientRequestId String?   @unique
+  cancelledAt     DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@index([matchId])
+}
+
+model AdminUser {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  displayName  String
+  createdAt    DateTime @default(now())
+}
+
+/// Arbitre : créé par un organisateur UNIQUEMENT (jamais d'auto-création, cf. ferme-trophy).
+model Referee {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  pinHash   String
+  createdAt DateTime @default(now())
+}
+
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+/// Fil d'événements : annonces de l'écran (carte maître, capot, exploit…) et historique.
+model Activity {
+  id           String     @id @default(cuid())
+  tournamentId String
+  tournament   Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  /// ROUND | SCORE | LEADER | CAPOT | UPSET | DISPUTE | WINNER | INFO
+  kind         String
+  title        String
+  detail       String     @default("")
+  teamId       String?
+  matchId      String?
+  by           String?
+  createdAt    DateTime   @default(now())
+
+  @@index([tournamentId, createdAt])
+}

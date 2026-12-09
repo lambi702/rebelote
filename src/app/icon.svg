@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="14" fill="#0d3b2e"/>
+  <rect x="17" y="9" width="30" height="44" rx="5" fill="#f3ead7" stroke="#c9a227" stroke-width="2" transform="rotate(-8 32 31)"/>
+  <text x="32" y="42" text-anchor="middle" font-size="26" font-family="Georgia, serif" fill="#c8102e" transform="rotate(-8 32 31)">♥</text>
+</svg>
