@@ -148,7 +148,8 @@ export function Lobby({ table, mySeat, meId, sit, setBot, start, notice }: Props
       <div className="flex-1" />
 
       {/* Lancement */}
-      <div className="sticky bottom-0 -mx-4 mt-4 bg-gradient-to-t from-[#0b3328] via-[#0b3328]/95 to-transparent px-4 pb-3 pt-6">
+      {/* Fond plein (pas de dégradé transparent) : sinon le QR et le texte se voient à travers les boutons. */}
+      <div className="sticky bottom-0 z-20 -mx-4 mt-4 bg-[#0b3328] px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 shadow-[0_-18px_24px_-4px_#0b3328]">
         {isHost ? (
           <>
             <button className="btn-green w-full py-4 text-lg" disabled={filled < 4} onClick={start}>
