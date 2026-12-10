@@ -13,6 +13,8 @@
   },
   "dependencies": {
     "@prisma/client": "^5.20.0",
+    "@rebelote/engine": "workspace:*",
+    "@rebelote/shared": "workspace:*",
     "@rebelote/tournament": "workspace:*",
     "bcryptjs": "^2.4.3",
     "better-auth": "1.7.30",

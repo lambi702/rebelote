@@ -2,16 +2,18 @@ import Link from 'next/link'
 import { listPublicTournaments } from '@/lib/concours'
 import { SiteHeader } from '@/components/SiteHeader'
 import { ConcoursList } from '@/components/ConcoursList'
+import { PlayWithFriends } from '@/components/game/PlayWithFriends'
 
 export const dynamic = 'force-dynamic'
 
-/** Accueil v2 : plus de « tournoi actif unique » ; on organise ou on trouve un concours. */
+/** Accueil : jouer en ligne avec des amis (phase 1), puis organiser ou trouver un concours. */
 export default async function Home() {
   const upcoming = await listPublicTournaments({ limit: 6 })
   return (
     <>
       <SiteHeader />
       <main className="mx-auto max-w-3xl space-y-6 px-4 pb-16 pt-6">
+        <PlayWithFriends />
         <section className="card-paper space-y-3 p-5">
           <p className="font-display text-3xl leading-tight">Votre concours de belote, tenu au comptoir.</p>
           <p className="text-sm text-rb-ink/65">Inscriptions, tirage sans revanche, scores encodés par les doublettes elles-mêmes, écran géant, tableaux et cagnotte. Gratuit pour les organisateurs.</p>
