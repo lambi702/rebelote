@@ -1,0 +1,28 @@
+{
+  "name": "@rebelote/game",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Serveur de jeu autoritaire (WebSocket) : une table = un acteur en mémoire, journal GameEvent en base.",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts",
+    "typecheck": "tsc --noEmit",
+    "test:game": "tsx scripts/test-game.ts"
+  },
+  "dependencies": {
+    "@prisma/client": "^5.20.0",
+    "@rebelote/engine": "workspace:*",
+    "@rebelote/shared": "workspace:*",
+    "jose": "^5.9.3",
+    "tsx": "^4.19.1",
+    "ws": "^8.18.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/node": "^20.16.10",
+    "@types/ws": "^8.5.12",
+    "prisma": "^5.20.0",
+    "typescript": "^5.6.2"
+  }
+}

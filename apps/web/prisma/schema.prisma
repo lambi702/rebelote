@@ -285,6 +285,7 @@ model User {
   accounts  Account[]
   roles     TournamentRole[]
   ownedTournaments Tournament[] @relation("OwnedTournaments")
+  gameSeats GameSeat[]
 
   @@map("user")
 }
@@ -335,4 +336,78 @@ model Verification {
 
   @@index([identifier])
   @@map("verification")
+}
+
+// --- Jeu en ligne (phase 1, apps/game) -------------------------------------------------
+
+enum GameStatus {
+  /// Salle d'attente : on choisit les sièges.
+  LOBBY
+  PLAYING
+  FINISHED
+}
+
+/// Une partie en ligne = une graine + une liste d'actions (GameEvent, append-only).
+/// L'état se reconstruit en rejouant les événements dans @rebelote/engine.
+model Game {
+  id        String     @id @default(cuid())
+  /// Code court partageable (/table/{code}), 6 caractères sans ambiguïté.
+  code      String     @unique
+  /// Graine de partie (32 octets en hex). SECRÈTE pendant la partie : seules les
+  /// graines de donne dérivées (sha256(seed || n)) sont révélées en fin de donne.
+  seed      String
+  /// Rules du moteur (JSON), figées à la création.
+  rules     Json
+  /// Premier donneur (0..3).
+  dealer    Int        @default(0)
+  status    GameStatus @default(LOBBY)
+  /// Joueur qui a créé la table ("u:<userId>" ou "g:<guestId>").
+  hostId    String
+  /// Option « avec chrono » (3 min + 5 s par action). Sinon simple rappel doux.
+  timed     Boolean    @default(false)
+  /// Revanche : partie précédente / suivante (mêmes équipes).
+  previousGameId String?
+  rematchCode    String?
+  /// Équipe gagnante (0 = sièges 0 et 2, 1 = sièges 1 et 3), score final [n, n].
+  winner     Int?
+  finalScore Json?
+  createdAt  DateTime   @default(now())
+  startedAt  DateTime?
+  finishedAt DateTime?
+
+  seats  GameSeat[]
+  events GameEvent[]
+
+  @@index([status])
+}
+
+/// Un siège : un compte, un invité (pseudo seul) ou un bot.
+model GameSeat {
+  gameId    String
+  /// 0..3 ; équipes {0,2} contre {1,3}.
+  seat      Int
+  userId    String?
+  /// Invité sans compte : identifiant aléatoire du cookie rb_guest.
+  guestId   String?
+  /// Nom affiché (prénom de l'invité, nom du compte, ou personnage du bot).
+  guestName String?
+  /// 'ginette' | 'dede' | 'josiane' si le siège est un bot.
+  botLevel  String?
+  game      Game       @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  user      User?      @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@id([gameId, seat])
+  @@index([userId])
+}
+
+/// Journal append-only d'une partie : action moteur (PASS / TAKE / PLAY) ou
+/// NEXT_DEAL. Écrit AVANT d'être diffusé. `seq` commence à 1.
+model GameEvent {
+  gameId    String
+  seq       Int
+  action    Json
+  createdAt DateTime @default(now())
+  game      Game     @relation(fields: [gameId], references: [id], onDelete: Cascade)
+
+  @@id([gameId, seq])
 }

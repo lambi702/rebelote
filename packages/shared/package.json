@@ -1,0 +1,22 @@
+{
+  "name": "@rebelote/shared",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Protocole WebSocket client/serveur du jeu (types + schémas zod), personnages des bots, messages rapides, aides de règles. Pur, importable navigateur.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@rebelote/engine": "workspace:*",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/node": "^20.16.10",
+    "typescript": "^5.6.2"
+  }
+}
