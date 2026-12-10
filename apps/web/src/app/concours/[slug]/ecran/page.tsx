@@ -101,7 +101,7 @@ function ScreenHeader({ data, now, origin, live, stale }: { data: LiveState; now
         </div>
         {origin && (
           <div className="flex items-center gap-3 rounded-xl bg-rb-paper p-2 text-rb-ink">
-            <QRCodeSVG value={`${origin}/`} size={92} bgColor="#f3ead7" fgColor="#1b1b1b" />
+            <QRCodeSVG value={`${origin}/concours/${data.tournament.slug}`} size={92} bgColor="#f3ead7" fgColor="#1b1b1b" />
             <p className="w-24 text-sm font-bold leading-tight">Scores & classement sur votre téléphone</p>
           </div>
         )}

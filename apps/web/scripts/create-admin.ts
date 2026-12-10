@@ -1,7 +1,9 @@
 /**
- * Secours : crée (ou réinitialise) un compte organisateur depuis le terminal.
- *   docker compose exec web npx tsx scripts/create-admin.ts email@exemple.be "Prénom"
+ * Secours : crée (ou réinitialise le mot de passe d') un COMPTE depuis le terminal.
+ *   docker compose exec web npx tsx scripts/create-admin.ts email@exemple.be "Prénom" [pseudo]
  * Le mot de passe est saisi en masqué (jamais en argument ni dans l'historique).
+ * Hash bcrypt, comme les comptes Better Auth de l'app. Email considéré vérifié
+ * (créé par l'admin du serveur) : peut publier des concours publics.
  */
 import { PrismaClient } from '@prisma/client'
 import bcrypt from 'bcryptjs'
@@ -19,23 +21,25 @@ function askHidden(question: string): Promise<string> {
 }
 
 async function main() {
-  const [email, ...nameParts] = process.argv.slice(2)
-  const displayName = nameParts.join(' ').trim()
-  if (!email || !displayName) {
-    console.error('Usage : npx tsx scripts/create-admin.ts email@exemple.be "Prénom"')
+  const [rawEmail, displayName, rawUsername] = process.argv.slice(2)
+  if (!rawEmail || !displayName) {
+    console.error('Usage : npx tsx scripts/create-admin.ts email@exemple.be "Prénom" [pseudo]')
     process.exit(1)
   }
+  const email = rawEmail.toLowerCase()
+  const username = (rawUsername ?? displayName).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9_.-]+/g, '-').replace(/(^-|-$)/g, '').slice(0, 24)
   const password = await askHidden('Mot de passe (8 caractères min.) : ')
   if (password.length < 8) { console.error('Trop court.'); process.exit(1) }
   const prisma = new PrismaClient()
-  const passwordHash = await bcrypt.hash(password, 10)
-  await prisma.adminUser.upsert({
-    where: { email: email.toLowerCase() },
-    create: { email: email.toLowerCase(), displayName, passwordHash },
-    update: { displayName, passwordHash },
+  const hash = await bcrypt.hash(password, 10)
+  const existing = await prisma.user.findUnique({ where: { email } })
+  const user = existing ?? await prisma.user.create({
+    data: { email, name: displayName, username, displayUsername: username, emailVerified: true, ageConfirmedAt: new Date() },
   })
+  await prisma.account.deleteMany({ where: { userId: user.id, providerId: 'credential' } })
+  await prisma.account.create({ data: { userId: user.id, accountId: user.id, providerId: 'credential', password: hash } })
   await prisma.$disconnect()
-  console.log(`✓ Organisateur ${email.toLowerCase()} prêt.`)
+  console.log(`✓ Compte ${email} (@${user.username}) prêt.`)
 }
 
 main()

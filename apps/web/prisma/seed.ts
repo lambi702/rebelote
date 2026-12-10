@@ -1,8 +1,9 @@
 /**
- * Données de DÉMO — ⚠️ ne JAMAIS lancer en prod une fois les vraies
- * inscriptions faites : purge TOUT (doublettes, tours, comptes de démo).
+ * Données de DÉMO — concours « demo » (slug fixe /concours/demo) recréé à
+ * chaque lancement, avec son compte organisateur de démo. Ne touche PAS aux
+ * autres concours ni aux autres comptes (v2 multi-tenant), mais reste à
+ * éviter en prod : les identifiants de démo sont publics.
  *   SEED_TEAMS=24 npx tsx prisma/seed.ts
- * Pour la prod : /staff/config → zone dangereuse.
  */
 import { PrismaClient, type Prisma } from '@prisma/client'
 import bcrypt from 'bcryptjs'
@@ -30,14 +31,28 @@ const COLORS = ['#c8102e', '#e8590c', '#f2b705', '#f5f0e1', '#7c3aed', '#2563eb'
 
 async function main() {
   const n = Math.max(2, Math.min(64, Number(process.env.SEED_TEAMS ?? 16)))
-  console.log(`Purge et seed de démo : ${n} doublettes…`)
-  await prisma.tournament.deleteMany()
-  await prisma.setting.deleteMany()
-  await prisma.referee.deleteMany()
+  console.log(`Seed de démo : concours « demo », ${n} doublettes…`)
+  const email = process.env.SEED_ADMIN_EMAIL ?? 'orga@rebelote.local'
+  const password = process.env.SEED_ADMIN_PASSWORD ?? 'rebelote-demo'
+  const hash = await bcrypt.hash(password, 10)
+  const user = await prisma.user.upsert({
+    where: { email },
+    create: { email, name: 'Orga (démo)', username: 'orga-demo', displayUsername: 'orga-demo', emailVerified: true, ageConfirmedAt: new Date() },
+    update: {},
+  })
+  await prisma.account.deleteMany({ where: { userId: user.id, providerId: 'credential' } })
+  await prisma.account.create({ data: { userId: user.id, accountId: user.id, providerId: 'credential', password: hash } })
+  await prisma.tournament.deleteMany({ where: { slug: 'demo' } })
 
   const t = await prisma.tournament.create({
-    data: { name: 'La Rebelote', subtitle: 'Café du Commerce · soirée de démo', config: defaultConfig() as unknown as Prisma.InputJsonValue },
+    data: {
+      slug: 'demo', ownerId: user.id, visibility: 'UNLISTED', registrationMode: 'BOTH',
+      name: 'La Rebelote', subtitle: 'Soirée de démo', venueName: 'Café du Commerce', venueAddress: 'Place du Marché, Liège',
+      startsAt: new Date(Date.now() + 7 * 24 * 3600 * 1000),
+      config: defaultConfig() as unknown as Prisma.InputJsonValue,
+    },
   })
+  await prisma.tournamentRole.create({ data: { tournamentId: t.id, userId: user.id, role: 'OWNER' } })
   const pins = new Set<string>()
   for (let i = 0; i < n; i++) {
     let pin = ''
@@ -48,22 +63,13 @@ async function main() {
     await prisma.team.create({
       data: {
         tournamentId: t.id, name, pin, seedOrder: i + 1,
-        slug: `${name.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '').slice(0, 40)}-${(i + 1).toString(36)}${Math.random().toString(36).slice(2, 5)}`,
+        slug: `${name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '').slice(0, 40)}-${(i + 1).toString(36)}${Math.random().toString(36).slice(2, 5)}`,
         suit: SUITS[i % 4], color: COLORS[(i * 5) % COLORS.length],
       },
     })
   }
-
-  // Comptes de démo : identifiants publics → à supprimer avant la prod.
-  const email = process.env.SEED_ADMIN_EMAIL ?? 'orga@rebelote.local'
-  const password = process.env.SEED_ADMIN_PASSWORD ?? 'rebelote-demo'
-  await prisma.adminUser.upsert({
-    where: { email },
-    create: { email, displayName: 'Orga (démo)', passwordHash: await bcrypt.hash(password, 10) },
-    update: { passwordHash: await bcrypt.hash(password, 10) },
-  })
-  await prisma.referee.create({ data: { name: 'Arbitre', pinHash: await bcrypt.hash('1234', 10) } })
-  console.log(`✓ ${n} doublettes · organisateur ${email} / ${password} · arbitre « Arbitre » / 1234`)
+  await prisma.referee.create({ data: { tournamentId: t.id, name: 'Arbitre', pinHash: await bcrypt.hash('1234', 10) } })
+  console.log(`✓ /concours/demo · ${n} doublettes · organisateur ${email} / ${password} · arbitre « Arbitre » / 1234`)
 }
 
 main().finally(() => prisma.$disconnect())
