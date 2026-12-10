@@ -1,0 +1,23 @@
+{
+  "name": "@rebelote/tournament",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Logique pure des concours IRL (appariement, classement, tableaux, cagnotte, scores). Aucune I/O.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "test": "tsx scripts/test-tournament.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/node": "^20.16.10",
+    "tsx": "^4.19.1",
+    "typescript": "^5.6.2"
+  }
+}
