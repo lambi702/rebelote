@@ -137,6 +137,11 @@ export type PlayerView = {
   winner: Team | null
   /** Actions légales pour ce siège maintenant (vide si ce n'est pas son tour). */
   legal: Action[]
+  /**
+   * Plis terminés de la donne en cours (publics : tout le monde les a vus tomber).
+   * Ajout rétrocompatible, rempli par viewFor ; sert au comptage des cartes (bots, UI).
+   */
+  tricks?: Trick[]
 }
 
 export type EngineErrorCode = 'NOT_YOUR_TURN' | 'ILLEGAL' | 'WRONG_PHASE'
