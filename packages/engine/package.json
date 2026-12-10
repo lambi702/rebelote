@@ -1,0 +1,20 @@
+{
+  "name": "@rebelote/engine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Règles de la belote : PUR, sans I/O, déterministe. Contrat dans src/types.ts.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "test": "tsx scripts/test-engine.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^20.16.10",
+    "tsx": "^4.19.1",
+    "typescript": "^5.6.2"
+  }
+}
