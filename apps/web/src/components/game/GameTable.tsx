@@ -397,7 +397,8 @@ function PlayerSpot({ pos, seat, me, o, view, table, active, bid, bubble }: { po
   }, [human?.graceUntil])
   const grace = human?.graceUntil ? Math.max(0, Math.ceil((human.graceUntil - now) / 1000)) : null
   const place = { top: 'left-1/2 top-2 -translate-x-1/2 flex-col', left: 'left-1.5 top-[38%] -translate-y-1/2 flex-col', right: 'right-1.5 top-[38%] -translate-y-1/2 flex-col' }[pos as 'top' | 'left' | 'right']
-  const bubbleDir = pos === 'top' ? 'up' : pos === 'left' ? 'left' : 'right'
+  // En haut, la bulle part à droite de l'avatar pour ne pas masquer le prénom.
+  const bubbleDir = pos === 'right' ? 'right' : 'left'
   const bidText = bid ? (bid.action === 'PASS' ? 'Passe' : `Je prends ${suitWord(bid.suit!)} !`) : null
   const name = occupantName(o)
   const status = human?.away ? `${PERSONAS.ginette.short} joue pour ${name}` : grace !== null ? `Déconnecté · ${grace} s` : active ? (view.phase === 'PLAYING' ? 'joue…' : 'réfléchit…') : null
@@ -415,8 +416,8 @@ function PlayerSpot({ pos, seat, me, o, view, table, active, bid, bubble }: { po
         )}
         {dealer && <span className="absolute -right-1.5 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-[#2b1d14] text-[10px] font-extrabold text-rb-brass2 ring-1 ring-rb-brass/60" title="Donneur">D</span>}
         {(bubble || (bidText && view.phase !== 'PLAYING')) && (
-          <div className={`pointer-events-none absolute z-30 ${{ up: 'left-1/2 top-full mt-1.5 -translate-x-1/2', left: 'left-full top-0 ml-2', right: 'right-full top-0 mr-2' }[bubbleDir]}`}>
-            <SpeechBubble b={bubble ?? { key: 0, text: bidText!, tone: bid?.action === 'TAKE' ? 'take' : 'bid' }} dir={bubbleDir === 'up' ? 'up' : bubbleDir} />
+          <div className={`pointer-events-none absolute z-30 ${{ left: 'left-full top-0 ml-2', right: 'right-full top-0 mr-2' }[bubbleDir]}`}>
+            <SpeechBubble b={bubble ?? { key: 0, text: bidText!, tone: bid?.action === 'TAKE' ? 'take' : 'bid' }} dir={bubbleDir} />
           </div>
         )}
       </div>
