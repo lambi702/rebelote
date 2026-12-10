@@ -280,7 +280,7 @@ export function GameTable({ snap, link, pending, chats, api, bindEvents, notice 
       {/* ── Zone d'action ── */}
       <section className="relative z-20 flex min-h-[64px] items-center justify-center px-3" aria-live="polite">
         {hint && (
-          <div key={hint.key} className="hint-pop absolute -top-3 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded-full bg-rb-paper px-4 py-2 text-sm font-bold text-rb-ink shadow-xl">
+          <div key={hint.key} className="hint-pop absolute bottom-full left-1/2 z-30 mb-1 -translate-x-1/2 whitespace-nowrap rounded-full bg-rb-paper px-4 py-2 text-sm font-bold text-rb-ink shadow-xl">
             {hint.text}
           </div>
         )}
