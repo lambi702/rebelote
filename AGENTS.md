@@ -2,20 +2,22 @@
 
 Tournoi de belote en bar (doublettes, 6 à ~64). Même stack et mêmes patterns que `ferme-trophy` (`/opt/ft`). Voir `/root/AGENTS.md` pour le contexte serveur partagé (Caddy, DNS, accès GitHub, persistance tmux).
 
-**v2 (phase 0, branche `v2-phase0`)** : plateforme multi-concours avec comptes. Voir `docs/HANDOVER-plateforme.md`. Pas encore de moteur de jeu en ligne, de WebSocket ni de Redis.
+**v2** : plateforme multi-concours avec comptes (phase 0, branche `v2-phase0`) et **jeu en ligne entre amis** (phase 1, branche `phase1` : `packages/engine`, `packages/bots`, `packages/shared`, `apps/game`). Voir `docs/HANDOVER-plateforme.md`. Pas encore de Redis (un seul process de jeu, écart 30).
 
 ## Structure (monorepo pnpm)
 ```
 package.json, pnpm-workspace.yaml, pnpm-lock.yaml   # pnpm 10 via corepack (`corepack enable`)
-apps/web/                 # l'app Next.js (@rebelote/web) : prisma/, src/, scripts/
+apps/web/                 # l'app Next.js (@rebelote/web) : prisma/ (schéma partagé avec game), src/, scripts/
+apps/game/                # @rebelote/game : serveur de jeu WebSocket autoritaire (lib ws), une table = un acteur en mémoire
 packages/tournament/      # @rebelote/tournament : logique pure (ranking, pairing, bracket, prizes, validate-score, score-flow, config)
                           #   + scripts/test-tournament.ts (`pnpm test`)
 packages/engine/          # @rebelote/engine : règles de la belote, PUR et importable dans le navigateur (voir « Moteur »)
 packages/bots/            # @rebelote/bots : bots heuristiques Ginette / Dédé / Josiane (ne voient que la PlayerView)
+packages/shared/          # @rebelote/shared : protocole WS (types + zod), personnages des bots, messages rapides, aides de règles
 Dockerfile, docker-compose.yml, docker-entrypoint.sh  # build depuis la racine
 ```
 - `@rebelote/tournament` est importé en source TS (`@rebelote/tournament/ranking`, etc.) et transpilé par Next (`transpilePackages`). Aucune dépendance Prisma. Le déplacement n'a changé **aucune ligne** de logique ; la sortie de `pnpm test` est identique (hors la ligne de temps « pire temps … ms »).
-- Pas de `packages/shared` : rien à partager pour l'instant.
+- `@rebelote/engine` et `@rebelote/shared` sont purs et importés tels quels par le navigateur (`transpilePackages`) et par `apps/game` (tsx).
 
 ## Commandes (racine)
 ```bash
@@ -27,6 +29,8 @@ pnpm test:engine                             # moteur : règles + 100 000 donnes
 pnpm test:bots                               # tournoi de 2 000 parties entre bots (GAMES=600 pour aller vite)
 TEST_DATABASE_URL=postgresql://…/rebelote_test pnpm test:db
 BASE_URL=http://127.0.0.1:3123 pnpm test:load
+TEST_DATABASE_URL=postgresql://…/rebelote_test pnpm test:game   # serveur de jeu de bout en bout (~4 min, dont 30 s de coupure)
+pnpm dev:game                                # serveur de jeu en local (GAME_PORT, défaut 3001)
 pnpm --filter @rebelote/web exec prisma migrate dev --name xxx
 ```
 Si `tsx` échoue en `EMFILE` (Better Auth charge beaucoup de modules), monter la limite : `ulimit -n 65536`.
@@ -39,10 +43,24 @@ Si `tsx` échoue en `EMFILE` (Better Auth charge beaucoup de modules), monter la
 - Règles à retenir : on doit couper/surcouper sauf partenaire maître ; si on ne peut pas surcouper, on sous-coupe quand même (jouer atout) ; à l'atout on monte si possible, même sur le partenaire.
 - Bots (`@rebelote/bots`) : `chooseAction(view, 'ginette' | 'dede' | 'josiane', rng?)`. Seuils d'enchères de Josiane réglés avec `packages/bots/scripts/duel.ts`.
 
+## Jeu en ligne (`apps/game` + `/table/{code}`, phase 1)
+Parcours : accueil → « Jouer avec des amis » (`POST /api/jeu/tables`, 1001 ou 501, option chrono) → `/table/{code}` (salle d'attente : 4 sièges en face-à-face, lien + QR + Partager, bots au choix, l'hôte lance) → partie → « Revanche » (nouvelle table, mêmes sièges, démarre seule quand tous les humains l'ont rejointe).
+- **Identité** (`apps/web/src/lib/game-identity.ts`) : compte Better Auth **ou invité** (prénom seul, cookie httpOnly `rb_guest` = JWT `{gid, name}` 1 an, prénom aussi en localStorage). `playerId` = `u:<userId>` ou `g:<guestId>`.
+- **Ticket WS** : `POST /api/jeu/ticket` → JWT HS256 2 min (`aud rebelote-game`, `iss rebelote-web`, secret `GAME_TICKET_SECRET`, défaut `JWT_SECRET`), passé en `?ticket=` à `wss://…/ws`. Aucun cookie n'est lu par le serveur de jeu. `wsUrl` vide = même origine (Caddy) ; `GAME_WS_URL` le force en dev.
+- **Serveur** (`apps/game/src`) : `server.ts` (HTTP `/health` + upgrade `/ws`, heartbeat 20 s, anti-flood 120 msg / 5 s, payload max 4 Ko), `table.ts` (l'acteur), `store.ts` (Prisma), `bots.ts`, `seeds.ts`. Toutes les mutations d'une table passent par `Table.run()` (file de promesses : une à la fois, minuteries comprises).
+- **Persistance** : `Game` (code, graine secrète, rules, donneur, statut, revanche), `GameSeat` (compte / invité / bot), `GameEvent` (append-only, PK `(gameId, seq)`). Web crée `Game` + le siège de l'hôte ; ensuite **seul game écrit**. Règle d'or : `apply` (moteur) → **INSERT GameEvent** → remplacement de l'état → diffusion. Si l'INSERT échoue, rien n'est diffusé (le joueur reçoit INTERNAL + l'état, un bot réessaie dans 2 s).
+- **Journal** : actions moteur `PASS`/`TAKE`/`PLAY` (avec `by: 'away' | 'timeout'` si un bot a joué pour un humain) et `NEXT_DEAL` (donne suivante après « Continuer » de tous ou 8 s + 1,1 s de pli). Replay = `initialState(rules, graine, donneur)` puis `apply` / `nextDeal(dealSeed(graine, n+1))` : mêmes conventions que `engine.replay`. Au démarrage, toutes les parties `PLAYING` sont rechargées par replay ; les humains ont 60 s de grâce pour revenir.
+- **Protocole** (`packages/shared/src/protocol.ts`, zod) : client → `join`, `sit`/`stand`/`setBot`/`start`, `bid`/`play` (avec `actionSeq` = dernier seq connu : doublon ou action périmée → `STALE` + état complet, jamais rejoué), `continue`, `quickChat`, `rematch`, `resync`, `ping`. Serveur → `welcome`, `state` (vue complète), `event` (seq, événement public, nouvelle vue), `table` (méta sans seq : sièges, connexions, chronos), `chat`, `nudge`, `error`, `pong`. Trou de seq côté client → `resync`.
+- **Vues** : chaque connexion reçoit `viewFor(state, son siège)` (ou `spectator`) ; jamais `hands` ni `stock`. Testé.
+- **Déconnexion** : 60 s de grâce (le jeu attend, les autres voient « Déconnecté · 42 s »), puis Ginette joue à sa place (badge robot) jusqu'à son retour ; la reconnexion renvoie la vue complète. **Sans chrono** par défaut : rappel doux (`nudge`, vibration) toutes les 25 s. **Avec chrono** : 3 min + 5 s par action, temps écoulé → Ginette joue le coup.
+- **Bots** : `chooseAction(viewFor(state, siège), niveau)` après 600–1200 ms (+1,1 s après un pli complet), revalidé par `apply` ; filet = première action légale (journalisé).
+- **Mélange vérifiable** : `TableInfo.deal.commitment = sha256(dealSeed(graine, n))` publié dès la distribution, `seed` (graine de DONNE) révélé en fin de donne ; le client recalcule le sha256 (« Donne vérifiable ✓ »). La graine de PARTIE n'est jamais révélée (elle donnerait les donnes suivantes).
+- **Écran** (`apps/web/src/components/game/`) : `cards.tsx` (jeu SVG maison, figures « bistrot », option 4 couleurs), `avatars.tsx` (les Habitués), `Lobby.tsx`, `GameTable.tsx`, `Hand.tsx` (1er tap = la carte se lève, 2e tap ou glisser vers le haut = elle part ; carte grisée → explication « Tu dois fournir ♣ »), `overlays.tsx` (fin de donne, fin de partie, dernier pli, feuille de marque, messages rapides, menu). Connexion : `src/lib/game/useGame.ts` ; sons WebAudio, vibration, Wake Lock : `src/lib/game/fx.ts`.
+
 ## Déploiement
 - Dossier `/opt/rebelote`, repo `lambi702/rebelote` (public, comme ferme-trophy). Déployé le 2026-12-09. La clé GitHub du serveur (`/root/.ssh/id_ed25519_github`) est une clé du **compte** lambi702 : elle a déjà accès au dépôt, et GitHub refuse de la rajouter comme deploy key (« key is already in use »).
 - Bloc Caddy ajouté en fin de `/etc/caddy/Caddyfile` (sauvegarde : `/etc/caddy/Caddyfile.bak-2026-12-09-avant-rebelote`), sans `encode` pour ne pas gêner le SSE.
-- Docker Compose `web` + `db` (Postgres 16), **`127.0.0.1:8094:3000`** (8093 est déjà pris par godseye, 8095–8099 par finance/twin). Servi par le Caddy système sur **https://belote.lambi-house.be** (enregistrement A chez Hostinger, voir `/root/AGENTS.md`).
+- Docker Compose `web` + `game` + `db` (Postgres 16), web sur **`127.0.0.1:8094:3000`**, game sur **`127.0.0.1:8092:3001`** (même image, commande surchargée) (8093 est déjà pris par godseye, 8095–8099 par finance/twin). Servi par le Caddy système sur **https://belote.lambi-house.be** (enregistrement A chez Hostinger, voir `/root/AGENTS.md`).
 - `.env` : `DB_PASSWORD`, `JWT_SECRET`, et depuis la v2 `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` ; facultatifs `SMTP_*`, `GOOGLE_*`, `APPLE_*` (jamais commité, voir `.env.example`).
 - `docker-entrypoint.sh` fait `cd apps/web`, applique `prisma migrate deploy` puis lance Next. Pas de daemon (contrairement à FT).
 - Comptes : chacun s'inscrit sur `/connexion`. En ligne de commande (sans SMTP, email marqué vérifié) : `docker compose exec web sh -c 'cd /app/apps/web && npx tsx scripts/create-admin.ts email "Prénom" [pseudo]'`.
@@ -50,6 +68,21 @@ Si `tsx` échoue en `EMFILE` (Better Auth charge beaucoup de modules), monter la
 ```bash
 docker compose build web && docker compose up -d web       # déployer un changement
 ```
+
+### Phase 1 : jeu en ligne (à faire une fois)
+1. Sauvegarde : `docker compose exec db pg_dump -U rebelote -Fc rebelote > /root/backups/rebelote/avant-phase1-$(date +%F-%H%M).dump`.
+2. `.env` : rien d'obligatoire (`GAME_TICKET_SECRET` facultatif, défaut `JWT_SECRET`). **Ne pas** mettre `GAME_WS_URL` en prod.
+3. `docker compose build && docker compose up -d` : web applique la migration `20261210153054_phase1_game` (3 tables neuves, aucune donnée touchée), puis le service `game` démarre sur **127.0.0.1:8092** (healthcheck `/health`).
+4. Caddy : dans le bloc `belote.lambi-house.be` (toujours **sans** `encode`), ajouter AVANT le `reverse_proxy` vers web :
+```
+	@ws path /ws /ws/*
+	handle @ws {
+		reverse_proxy 127.0.0.1:8092
+	}
+```
+   Caddy gère l'upgrade WebSocket tout seul. Puis `caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy`.
+5. Vérifier : `curl -s 127.0.0.1:8092/health` → `{"ok":true,…}` ; sur téléphone, « Jouer avec des amis » → la salle d'attente affiche les sièges (si elle reste sur « Connexion à la table… », c'est le bloc Caddy).
+6. Redéployer le jeu sans couper les parties : `docker compose up -d --build game` coupe les connexions quelques secondes ; les clients se reconnectent seuls et la partie reprend par replay (grâce de 60 s).
 
 ### Passage v1 → v2 (à faire une fois)
 1. Sauvegarde : `docker compose exec db pg_dump -U rebelote -Fc rebelote > /root/backups/rebelote/avant-v2-$(date +%F-%H%M).dump`.
@@ -111,6 +144,18 @@ Chemins relatifs à `apps/web/` sauf mention.
 26. **Affiche A4** : page imprimable (`/concours/{slug}/affiche`) avec QR vers la page du concours ; pas d'image pour les réseaux sociaux.
 27. **Le seed ne purge plus tout** : il recrée le seul concours `demo` (et le compte de démo), sans toucher aux autres concours ni comptes. Toujours **jamais en prod**.
 28. **Ajout de rôles par pseudo** : la personne crée d'abord son compte. Le propriétaire ajoute arbitres et co-organisateurs, un co-organisateur ajoute seulement des arbitres.
+
+### v2 — phase 1 (jeu en ligne)
+29. **Phase 1 recentrée sur la table privée entre amis** : pas de matchmaking, de cote ni de cadences (phase 2). Le bouton « Abandon » et le compteur d'abandons ne sont pas faits : quitter = Ginette joue à ta place jusqu'à ton retour, sans limite de donnes.
+30. **Pas de Redis** : un seul process `game`, les tables vivent dans sa mémoire (`GameServer.tables`). Tout est déjà adressé par code de table ; pour plusieurs process, il faudra un routage par table (Redis ou hash du code dans Caddy).
+31. **Invités sans compte** : prénom seul (1 à 16 caractères, pas unique), identité = cookie `rb_guest` du navigateur. Changer de téléphone ou vider ses cookies = nouvel invité (il ne retrouve pas son siège ; Ginette le remplace). Les comptes restent facultatifs.
+32. **Sièges** : en salle d'attente, un humain qui tape un siège de bot prend sa place ; seul l'hôte ajoute/retire des bots et lance. L'invité arrivé par le lien est assis d'office à la première place libre (il peut en changer).
+33. **Fin de donne** : donne suivante quand les 4 ont cliqué « Continuer » (bots et absents comptent comme prêts) ou après 8 s **+ 1,1 s** (le temps de voir le dernier pli ramassé).
+34. **Chronos non persistés** : en option « avec chrono », la réserve de chacun est remise à 3 min après un redémarrage du process de jeu. Le rappel doux (sans chrono) n'est qu'un signal, jamais une sanction.
+35. **Messages rapides** : 6 phrases sans information de jeu + 6 emojis, anti-spam 1,5 s, non persistés. Pas de chat libre, même après la partie (phase 4).
+36. **`GameSeat.guestName`** stocke aussi le nom affiché des comptes (premier mot du nom) ; l'anonymisation d'un compte le remplace par « Joueur supprimé ».
+37. **Revanche** : nouvelle table (nouveau code, nouvelle graine, donneur suivant) avec les mêmes sièges, bots compris ; elle démarre seule dès que tous les humains y sont connectés (ou quand l'hôte appuie sur Lancer).
+38. **Tables évincées de la mémoire** après 30 min sans connexion si elles ne sont pas en cours (salle d'attente ou finie) ; elles se rechargent depuis la base au prochain `join`.
 
 Questions ouvertes du handover, défauts pris : belote classique ; Mêlée en 12 donnes, tableaux en 1001 points ; consolante (pas de double élimination, mais `loserNextMatchId` la permettrait) ; cagnotte en argent avec lots en nature possibles (avertissement loi belge dans la config) ; nom « La Rebelote », domaine à confirmer.
 

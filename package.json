@@ -11,6 +11,8 @@
     "test:db": "pnpm --filter @rebelote/web test:db",
     "test:load": "pnpm --filter @rebelote/web test:load",
     "test:engine": "pnpm --filter @rebelote/engine test",
-    "test:bots": "pnpm --filter @rebelote/bots test"
+    "test:bots": "pnpm --filter @rebelote/bots test",
+    "dev:game": "pnpm --filter @rebelote/game dev",
+    "test:game": "pnpm --filter @rebelote/game test:game"
   }
 }
