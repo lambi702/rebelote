@@ -226,7 +226,7 @@ function SeatTile({ seat, o, me, hostId, color, team, onTap }: { seat: Seat; o: 
           : o.connected
             ? 'Prêt'
             : 'Hors ligne'
-  const name = !o ? 'S’asseoir ici' : o.kind === 'bot' ? PERSONAS[o.level].name : o.name
+  const name = !o ? 'S’asseoir ici' : o.kind === 'bot' ? PERSONAS[o.level].short : o.name
   return (
     <button
       onClick={() => onTap(seat)}

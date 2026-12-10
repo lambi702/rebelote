@@ -185,7 +185,7 @@ export function GameTable({ snap, link, pending, chats, api, bindEvents, notice 
   const overGame = view.phase === 'GAME_OVER' && !held
 
   return (
-    <div className={`game-root mx-auto flex h-[100dvh] max-w-[640px] flex-col overflow-hidden ${mounted ? '' : 'no-anim'}`}>
+    <div className={`game-root mx-auto flex h-[100dvh] max-w-[640px] flex-col overflow-clip ${mounted ? '' : 'no-anim'}`}>
       <ConnectionBanner link={link} />
 
       {/* ── Bandeau : score, atout ── */}
@@ -196,12 +196,12 @@ export function GameTable({ snap, link, pending, chats, api, bindEvents, notice 
           </svg>
         </button>
         <button className="flex min-w-0 flex-1 items-center justify-center gap-3 rounded-xl bg-black/25 px-3" onClick={() => setSheet('scores')} aria-label={`Score : nous ${usScore}, eux ${themScore}, objectif ${view.rules.targetScore}. Ouvrir la feuille de marque`}>
-          <ScoreCell label="Nous" value={usScore} color={NOUS} sub={view.phase === 'PLAYING' ? dealPoints[0] : null} />
+          <ScoreCell label="Nous" value={usScore} color={NOUS} sub={view.phase === 'PLAYING' && (view.tricks?.length ?? 0) > 0 ? dealPoints[0] : null} />
           <span className="flex flex-col items-center leading-none">
             <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-rb-paper/40">sur</span>
             <span className="font-score text-xs text-rb-paper/60">{view.rules.targetScore}</span>
           </span>
-          <ScoreCell label="Eux" value={themScore} color={EUX} sub={view.phase === 'PLAYING' ? dealPoints[1] : null} />
+          <ScoreCell label="Eux" value={themScore} color={EUX} sub={view.phase === 'PLAYING' && (view.tricks?.length ?? 0) > 0 ? dealPoints[1] : null} />
         </button>
         <TrumpBadge view={view} table={table} fourColor={prefs.fourColor} />
       </header>

@@ -62,13 +62,14 @@ export function Hand({ cards, playable, selected, disabled, fourColor, dealKey, 
   }, [cards, dealKey])
 
   const n = cards.length
-  const spacing = n > 1 ? Math.min(cw * 0.66, (w - cw - 8) / (n - 1)) : 0
+  // Les cartes des bords sont inclinées : on garde une marge pour que leurs coins restent à l'écran.
+  const spacing = n > 1 ? Math.min(cw * 0.66, (w - cw * 1.3 - 8) / (n - 1)) : 0
   const total = cw + spacing * (n - 1)
   const left0 = (w - total) / 2
   const ch = cw * 1.4
 
   return (
-    <div ref={box} className="hand-box relative w-full select-none" style={{ height: ch + 34 }} role="group" aria-label="Ta main">
+    <div ref={box} className="hand-box relative w-full select-none overflow-x-clip" style={{ height: ch + 34 }} role="group" aria-label="Ta main">
       {cards.map((c, i) => {
         const id = cardId(c)
         const mid = (n - 1) / 2
