@@ -42,16 +42,22 @@ export function PlayWithFriends() {
     }
   }
 
-  const onPlay = () => (player ? void create() : setAskName(true))
+  const onPlay = async () => {
+    const p = player === undefined ? await fetchPlayer() : player
+    if (p) {
+      setPlayer(p)
+      void create()
+    } else setAskName(true)
+  }
 
   return (
     <section className="relative overflow-hidden rounded-2xl border border-rb-brass/30 bg-gradient-to-b from-[#145240] to-[#0d3b2e] p-5 shadow-[0_20px_50px_-20px_rgba(0,0,0,0.8)]">
-      <div className="pointer-events-none absolute -right-6 -top-3 flex rotate-12 opacity-90" aria-hidden>
-        <CardFace card={{ rank: 'J', suit: 'H' }} className="h-28 w-20 -rotate-12 drop-shadow-xl" label={false} />
-        <CardFace card={{ rank: 'K', suit: 'S' }} className="-ml-10 h-28 w-20 rotate-6 drop-shadow-xl" label={false} />
+      <div className="pointer-events-none absolute right-3 top-5 flex" aria-hidden>
+        <CardFace card={{ rank: 'J', suit: 'H' }} className="h-[88px] w-[63px] -rotate-[10deg] drop-shadow-xl" label={false} />
+        <CardFace card={{ rank: 'K', suit: 'S' }} className="-ml-7 mt-1 h-[88px] w-[63px] rotate-[8deg] drop-shadow-xl" label={false} />
       </div>
-      <p className="font-display max-w-[16rem] text-[2rem] leading-[1.05]">Une belote entre amis, ce soir ?</p>
-      <p className="mt-2 max-w-[17rem] text-sm text-rb-paper/70">Crée une table, envoie le lien, et c’est parti. Pas besoin de compte.</p>
+      <p className="font-display max-w-[12.5rem] text-[2rem] leading-[1.05]">Une belote entre amis, ce soir ?</p>
+      <p className="mt-2 max-w-[15rem] text-sm text-rb-paper/70">Crée une table, envoie le lien, et c’est parti. Pas besoin de compte.</p>
 
       {askName ? (
         <div className="mt-5 rounded-xl bg-black/20 p-4">
@@ -65,7 +71,7 @@ export function PlayWithFriends() {
           />
         </div>
       ) : (
-        <button onClick={onPlay} disabled={busy || player === undefined} className="btn-brass mt-5 w-full py-4 text-xl">
+        <button onClick={onPlay} disabled={busy} className="btn-brass mt-5 w-full py-4 text-xl">
           {busy ? 'On installe la table…' : 'Jouer avec des amis'}
         </button>
       )}

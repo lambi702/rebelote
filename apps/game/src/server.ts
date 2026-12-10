@@ -74,7 +74,7 @@ export class GameServer {
   private onConnection(ws: WebSocket, _req: IncomingMessage, claims: { sub: string; name: string }) {
     let table: Table | null = null
     let alive = true
-    let budget = 40 // messages par fenêtre de 5 s (anti-flood)
+    let budget = 120 // messages par fenêtre de 5 s (anti-flood ; un humain en envoie 2 ou 3)
     const conn: Conn = {
       playerId: claims.sub,
       name: claims.name,
@@ -84,7 +84,7 @@ export class GameServer {
     }
     ;(ws as WebSocket & { isAlive?: () => boolean; markAlive?: (v: boolean) => void }).isAlive = () => alive
     ws.on('pong', () => (alive = true))
-    const refill = setInterval(() => (budget = 40), 5000)
+    const refill = setInterval(() => (budget = 120), 5000)
     conn.send({ t: 'welcome', v: PROTOCOL_VERSION, me: { playerId: claims.sub, name: claims.name }, serverTime: Date.now() })
 
     ws.on('message', (raw) => {

@@ -133,6 +133,105 @@ body {
   .flip-in, .slide-up, .badge-in, .announce-in, .pulse-dot, .glow-amber { animation: none; }
 }
 
+/* --- Jeu en ligne (phase 1) ------------------------------------------------------- */
+.game-root {
+  /* Largeur des cartes de la main ; pli au centre un peu plus petit. */
+  --cw: min(21vw, 12dvh, 108px);
+  --tw: calc(var(--cw) * 0.86);
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.table-felt {
+  background:
+    radial-gradient(ellipse at 50% 42%, rgba(80, 160, 115, 0.28), transparent 62%),
+    radial-gradient(ellipse at 50% 50%, transparent 58%, rgba(0, 0, 0, 0.35) 100%);
+  box-shadow: inset 0 0 0 2px rgba(201, 162, 39, 0.16), inset 0 0 40px rgba(0, 0, 0, 0.35);
+}
+.felt-oval {
+  background: radial-gradient(ellipse at 50% 40%, #1d6b52, #0f4436 75%);
+  box-shadow: inset 0 0 0 2px rgba(201, 162, 39, 0.35), inset 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+.card-shadow { filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.45)); }
+.card-dim { filter: brightness(0.55) saturate(0.4) drop-shadow(0 3px 5px rgba(0, 0, 0, 0.4)); }
+.card-selected { filter: drop-shadow(0 0 0.5px #e6c65c) drop-shadow(0 0 10px rgba(230, 198, 92, 0.85)) drop-shadow(0 10px 14px rgba(0, 0, 0, 0.5)); }
+.hand-card { transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.3, 1); }
+.hand-active .hand-card:not([aria-disabled='true']) { cursor: pointer; }
+
+/* Pli au centre : chaque carte est décalée vers son joueur. */
+.trick-card { left: 0; top: 0; }
+.trick-pos { position: absolute; width: var(--tw); height: calc(var(--tw) * 1.4); transform: translate(-50%, -50%) rotate(var(--tr, 0deg)); }
+.trick-pos.pos-bottom { margin-top: calc(var(--tw) * 0.72); }
+.trick-pos.pos-top { margin-top: calc(var(--tw) * -0.72); }
+.trick-pos.pos-left { margin-left: calc(var(--tw) * -0.9); }
+.trick-pos.pos-right { margin-left: calc(var(--tw) * 0.9); }
+.winner-glow { filter: drop-shadow(0 0 8px rgba(230, 198, 92, 0.95)); }
+
+@keyframes fly-from-bottom { from { transform: translate(0, 46vh) scale(1.15); opacity: 0.6; } }
+@keyframes fly-from-top { from { transform: translate(0, -30vh) scale(0.8); opacity: 0; } }
+@keyframes fly-from-left { from { transform: translate(-45vw, -6vh) scale(0.8); opacity: 0; } }
+@keyframes fly-from-right { from { transform: translate(45vw, -6vh) scale(0.8); opacity: 0; } }
+.fly-in.from-bottom { animation: fly-from-bottom 0.28s cubic-bezier(0.2, 0.8, 0.3, 1) both; }
+.fly-in.from-top { animation: fly-from-top 0.3s cubic-bezier(0.2, 0.8, 0.3, 1) both; }
+.fly-in.from-left { animation: fly-from-left 0.3s cubic-bezier(0.2, 0.8, 0.3, 1) both; }
+.fly-in.from-right { animation: fly-from-right 0.3s cubic-bezier(0.2, 0.8, 0.3, 1) both; }
+.collect { transition: transform 0.36s cubic-bezier(0.5, 0, 0.75, 0), opacity 0.36s ease-in; opacity: 0; }
+.collect-bottom { transform: translate(0, 42vh) scale(0.5); }
+.collect-top { transform: translate(0, -32vh) scale(0.5); }
+.collect-left { transform: translate(-46vw, -6vh) scale(0.5); }
+.collect-right { transform: translate(46vw, -6vh) scale(0.5); }
+
+@keyframes deal-in {
+  from { transform: translateY(-38vh) scale(0.6) rotate(-8deg); opacity: 0; }
+  to { opacity: 1; }
+}
+.deal-in { animation: deal-in 0.42s cubic-bezier(0.2, 0.8, 0.3, 1) both; }
+@keyframes deal-bounce { 0%, 100% { transform: translateY(0) rotate(-4deg); } 50% { transform: translateY(-10px) rotate(4deg); } }
+.deal-bounce { animation: deal-bounce 1.2s ease-in-out infinite; }
+
+@keyframes turn-halo {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(230, 198, 92, 0.75), 0 0 14px 2px rgba(230, 198, 92, 0.45); }
+  50% { box-shadow: 0 0 0 7px rgba(230, 198, 92, 0), 0 0 22px 6px rgba(230, 198, 92, 0.35); }
+}
+.turn-halo { animation: turn-halo 1.4s ease-in-out infinite; }
+@keyframes your-turn { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.04); } }
+.your-turn { animation: your-turn 1.6s ease-in-out infinite; }
+
+@keyframes bubble-in { 0% { transform: scale(0.5); opacity: 0; } 70% { transform: scale(1.06); opacity: 1; } 100% { transform: scale(1); } }
+.bubble-in { animation: bubble-in 0.28s cubic-bezier(0.2, 0.9, 0.3, 1.2) both; }
+.bubble { position: relative; }
+.bubble::after { content: ''; position: absolute; width: 10px; height: 10px; background: inherit; transform: rotate(45deg); }
+.bubble-up::after { top: -4px; left: calc(50% - 5px); }
+.bubble-down::after { bottom: -4px; left: calc(50% - 5px); }
+.bubble-left::after { left: -4px; top: 12px; }
+.bubble-right::after { right: -4px; top: 12px; }
+
+@keyframes hint-pop { 0% { transform: translate(-50%, 8px); opacity: 0; } 100% { transform: translate(-50%, 0); opacity: 1; } }
+.hint-pop { animation: hint-pop 0.2s ease-out both; }
+@keyframes sheet-in { from { transform: translateY(40px); opacity: 0; } }
+.sheet-in { animation: sheet-in 0.22s cubic-bezier(0.2, 0.9, 0.3, 1) both; }
+
+.stamp { display: inline-block; font-family: 'Abril Fatface', Georgia, serif; font-size: 2rem; line-height: 1.1; transform: rotate(-3deg); }
+.stamp-green { color: #2f7a4c; }
+.stamp-red { color: #c8102e; }
+.stamp-brass { color: #9a7a12; }
+.stamp-ink { color: #1b1b1b; }
+
+@keyframes confetti-fall {
+  0% { transform: translateY(-10vh) rotate(0deg); opacity: 1; }
+  100% { transform: translateY(105vh) rotate(720deg); opacity: 0.9; }
+}
+.confetti { position: absolute; top: -12px; border-radius: 1px; animation: confetti-fall 3s cubic-bezier(0.3, 0.4, 0.5, 1) forwards; }
+
+/* Pas d'animation au premier affichage (reconnexion) ni si l'utilisateur les refuse. */
+.no-anim .fly-in, .no-anim .deal-in { animation: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .fly-in, .deal-in, .deal-bounce, .turn-halo, .your-turn, .bubble-in, .hint-pop, .sheet-in, .confetti { animation: none !important; }
+  .collect, .hand-card { transition: none !important; }
+  .confetti { display: none; }
+  .turn-halo { box-shadow: 0 0 0 3px #e6c65c, 0 0 16px 4px rgba(230, 198, 92, 0.5); }
+}
+
 .pb-safe { padding-bottom: max(env(safe-area-inset-bottom), 0.5rem); }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 

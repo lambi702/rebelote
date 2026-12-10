@@ -147,13 +147,6 @@ export const CardFace = memo(function CardFace({ card, fourColor = false, classN
       ) : (
         PIPS[card.rank].map(([x, y], i) => <Pip key={i} suit={card.suit} x={x + 8} y={y} s={17} color={color} flip={y > 75} />)
       )}
-      {!isFig && (
-        <g transform="rotate(180 50 70)">
-          <text x={ten ? 4 : 12} y="20" textAnchor={ten ? 'start' : 'middle'} fontFamily="'DM Sans', system-ui, sans-serif" fontWeight={800} fontSize={ten ? 16 : 18} letterSpacing={ten ? -1.5 : 0} fill={color}>
-            {r}
-          </text>
-        </g>
-      )}
     </svg>
   )
 })

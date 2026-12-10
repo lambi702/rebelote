@@ -12,18 +12,26 @@ type Props = {
   table: TableInfo
   mySeat: Seat | null
   meId: string | null
-  sit: (s: Seat) => void
-  setBot: (s: Seat, l: BotLevel | null) => void
-  start: () => void
+  sit: (s: Seat) => boolean
+  setBot: (s: Seat, l: BotLevel | null) => unknown
+  start: () => unknown
+  notice?: { key: number; text: string } | null
 }
 
 /** Salle d'attente : 4 sièges en face-à-face, invitation (lien, QR, Partager), lancement. */
-export function Lobby({ table, mySeat, meId, sit, setBot, start }: Props) {
+export function Lobby({ table, mySeat, meId, sit, setBot, start, notice }: Props) {
   const isHost = meId === table.hostId
   const [picker, setPicker] = useState<Seat | null>(null)
   const [copied, setCopied] = useState(false)
   const [url, setUrl] = useState('')
   const autoSat = useRef(false)
+  const [toast, setToast] = useState<string | null>(null)
+  useEffect(() => {
+    if (!notice) return
+    setToast(notice.text)
+    const t = setTimeout(() => setToast(null), 3000)
+    return () => clearTimeout(t)
+  }, [notice])
 
   useEffect(() => setUrl(`${location.origin}/table/${table.code}`), [table.code])
 
@@ -31,10 +39,7 @@ export function Lobby({ table, mySeat, meId, sit, setBot, start }: Props) {
   useEffect(() => {
     if (autoSat.current || mySeat !== null) return
     const free = ([0, 1, 2, 3] as Seat[]).find((s) => !table.seats[s])
-    if (free !== undefined) {
-      autoSat.current = true
-      sit(free)
-    }
+    if (free !== undefined && sit(free)) autoSat.current = true
   }, [mySeat, table.seats, sit])
 
   const bottom: Seat = mySeat ?? 0
@@ -100,14 +105,14 @@ export function Lobby({ table, mySeat, meId, sit, setBot, start }: Props) {
       </div>
 
       {/* La table vue de dessus : on choisit son partenaire en s'asseyant en face. */}
-      <div className="relative mx-auto mt-4 grid w-full max-w-[22rem] grid-cols-[1fr_auto_1fr] grid-rows-[auto_auto_auto] items-center gap-2">
+      <div className="relative mx-auto mt-4 grid w-full max-w-[23rem] grid-cols-3 grid-rows-[auto_auto_auto] items-center gap-2">
         <div className="col-start-2 row-start-1">
           <SeatTile seat={bySeatPos.top} o={table.seats[bySeatPos.top]} me={mySeat} hostId={table.hostId} color={color(bySeatPos.top)} team={label(bySeatPos.top)} onTap={onSeat} />
         </div>
         <div className="col-start-1 row-start-2">
           <SeatTile seat={bySeatPos.left} o={table.seats[bySeatPos.left]} me={mySeat} hostId={table.hostId} color={color(bySeatPos.left)} team={label(bySeatPos.left)} onTap={onSeat} />
         </div>
-        <div className="felt-oval col-start-2 row-start-2 flex h-28 w-28 flex-col items-center justify-center rounded-[2rem] text-center">
+        <div className="felt-oval col-start-2 row-start-2 mx-auto flex aspect-square w-full max-w-[7rem] flex-col items-center justify-center rounded-[2rem] text-center">
           <span className="text-[11px] font-bold uppercase tracking-[0.16em]" style={{ color: NOUS }}>{seated ? 'Nous' : 'Équipe 1'}</span>
           <span className="font-display text-lg leading-none text-rb-paper/40">contre</span>
           <span className="text-[11px] font-bold uppercase tracking-[0.16em]" style={{ color: EUX }}>{seated ? 'Eux' : 'Équipe 2'}</span>
@@ -163,6 +168,11 @@ export function Lobby({ table, mySeat, meId, sit, setBot, start }: Props) {
         )}
       </div>
 
+      {toast && (
+        <div className="hint-pop fixed bottom-24 left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-full bg-rb-paper px-4 py-2 text-sm font-bold text-rb-ink shadow-xl" role="alert">
+          {toast}
+        </div>
+      )}
       <Sheet open={picker !== null} onClose={() => setPicker(null)} title="Qui s’assoit ici ?">
         {picker !== null && (
           <div className="space-y-2">
@@ -220,7 +230,7 @@ function SeatTile({ seat, o, me, hostId, color, team, onTap }: { seat: Seat; o: 
   return (
     <button
       onClick={() => onTap(seat)}
-      className={`relative flex w-full min-w-[6.5rem] flex-col items-center gap-1 rounded-2xl border-2 px-2 pb-2 pt-3 text-center transition active:scale-[0.97] ${o ? 'bg-black/25' : 'border-dashed bg-white/[0.03] hover:bg-white/[0.07]'}`}
+      className={`relative flex w-full flex-col items-center gap-1 rounded-2xl border-2 px-2 pb-2 pt-3 text-center transition active:scale-[0.97] ${o ? 'bg-black/25' : 'border-dashed bg-white/[0.03] hover:bg-white/[0.07]'}`}
       style={{ borderColor: o ? color : `${color}66` }}
       aria-label={`${team}, siège ${seat + 1} : ${o ? name : 'libre, tape pour t’y asseoir'}`}
     >
@@ -231,7 +241,7 @@ function SeatTile({ seat, o, me, hostId, color, team, onTap }: { seat: Seat; o: 
         <Avatar o={o} size={52} className={o?.kind === 'human' && !o.connected ? 'opacity-50' : ''} />
         {o?.kind === 'human' && <span className={`absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full border-2 border-[#0d3b2e] ${o.connected ? 'bg-rb-green' : 'bg-white/30'}`} aria-hidden />}
       </span>
-      <span className={`max-w-full truncate text-sm font-bold ${o ? '' : 'text-rb-paper/60'}`}>{name}</span>
+      <span className={`max-w-full truncate text-[13px] font-bold leading-tight ${o ? '' : 'text-rb-paper/60'}`}>{name}</span>
       <span className="text-[11px] text-rb-paper/50">{sub}</span>
     </button>
   )

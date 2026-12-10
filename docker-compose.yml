@@ -21,6 +21,8 @@ services:
       DATABASE_URL: postgresql://rebelote:${DB_PASSWORD}@db:5432/rebelote
       # Sessions PIN (arbitres sans compte, doublettes).
       JWT_SECRET: ${JWT_SECRET}
+      # Ticket WS du jeu (par défaut = JWT_SECRET). GAME_WS_URL vide = même origine (/ws via Caddy).
+      GAME_TICKET_SECRET: ${GAME_TICKET_SECRET:-${JWT_SECRET}}
       # Comptes (Better Auth).
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-https://belote.lambi-house.be}
@@ -43,6 +45,34 @@ services:
         condition: service_healthy
     ports:
       - "127.0.0.1:8094:3000"
+    restart: unless-stopped
+
+  # Serveur de jeu (WebSocket autoritaire). Un seul process : les tables vivent
+  # en mémoire (pas de Redis tant qu'on n'a pas plusieurs process, écart 30).
+  # Caddy route /ws* vers lui (voir AGENTS.md). Les migrations sont appliquées par web.
+  game:
+    build: .
+    working_dir: /app/apps/game
+    command: ["node", "--import", "tsx", "src/main.ts"]
+    environment:
+      DATABASE_URL: postgresql://rebelote:${DB_PASSWORD}@db:5432/rebelote
+      # Ticket WS signé par web, vérifié ici : même secret des deux côtés.
+      GAME_TICKET_SECRET: ${GAME_TICKET_SECRET:-${JWT_SECRET}}
+      GAME_HOST: 0.0.0.0
+      GAME_PORT: 3001
+      NODE_ENV: production
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8092:3001"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    stop_grace_period: 10s
     restart: unless-stopped
 
 volumes:

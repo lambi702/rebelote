@@ -54,8 +54,10 @@ export function useGame(code: string, handlers: { onEvent?: (e: PublicEvent, sna
     return false
   }, [])
 
+  const gen = useRef(0)
   const connect = useCallback(async () => {
     if (stopped.current) return
+    const myGen = ++gen.current
     if (retryTimer.current) clearTimeout(retryTimer.current)
     const prev = wsRef.current
     if (prev && (prev.readyState === WebSocket.OPEN || prev.readyState === WebSocket.CONNECTING)) return
@@ -69,6 +71,8 @@ export function useGame(code: string, handlers: { onEvent?: (e: PublicEvent, sna
     } catch {
       return scheduleRetry()
     }
+    // Une connexion plus récente a été lancée entre-temps (ou le composant est démonté).
+    if (myGen !== gen.current || stopped.current) return
     const base = wsUrl || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`
     const ws = new WebSocket(`${base}?ticket=${encodeURIComponent(ticket)}`)
     wsRef.current = ws
@@ -171,6 +175,7 @@ export function useGame(code: string, handlers: { onEvent?: (e: PublicEvent, sna
     const ping = setInterval(() => rawSend({ t: 'ping', ts: Date.now() }), 15000)
     return () => {
       stopped.current = true
+      gen.current++
       clearInterval(ping)
       if (retryTimer.current) clearTimeout(retryTimer.current)
       document.removeEventListener('visibilitychange', wake)

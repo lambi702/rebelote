@@ -79,7 +79,7 @@ export function Hand({ cards, playable, selected, disabled, fourColor, dealKey, 
         const lift = isSel ? 30 : playable && isPlayable ? 12 : 0
         const dy = dragY?.id === id ? Math.min(0, dragY.dy) : 0
         const rot = off * (n > 6 ? 3.2 : 4)
-        const arc = off * off * 1.6
+        const arc = off * off * 1.2
         const freshIdx = fresh.has(id) ? [...fresh].indexOf(id) : -1
         return (
           <button
@@ -88,7 +88,7 @@ export function Hand({ cards, playable, selected, disabled, fourColor, dealKey, 
             aria-label={`${cardName(c)}${dim ? ', pas jouable' : isSel ? ', sélectionnée : touche encore pour la jouer' : ''}`}
             aria-pressed={isSel}
             aria-disabled={disabled || dim}
-            className={`hand-card absolute bottom-1 origin-bottom touch-none ${freshIdx >= 0 ? 'deal-in' : ''}`}
+            className={`hand-card absolute bottom-3 origin-bottom touch-none ${freshIdx >= 0 ? 'deal-in' : ''}`}
             style={{
               left: left0 + i * spacing,
               width: cw,
