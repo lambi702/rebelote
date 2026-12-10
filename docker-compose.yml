@@ -15,10 +15,28 @@ services:
       retries: 5
 
   web:
+    # Contexte = racine du monorepo (apps/web + packages/*).
     build: .
     environment:
       DATABASE_URL: postgresql://rebelote:${DB_PASSWORD}@db:5432/rebelote
+      # Sessions PIN (arbitres sans compte, doublettes).
       JWT_SECRET: ${JWT_SECRET}
+      # Comptes (Better Auth).
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-https://belote.lambi-house.be}
+      # Facultatif : sans SMTP, pas de lien magique ni de vérification d'email.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      # Facultatif : connexion Google / Apple, désactivée si vide.
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      APPLE_CLIENT_ID: ${APPLE_CLIENT_ID:-}
+      APPLE_CLIENT_SECRET: ${APPLE_CLIENT_SECRET:-}
+      APPLE_APP_BUNDLE_IDENTIFIER: ${APPLE_APP_BUNDLE_IDENTIFIER:-}
       NODE_ENV: production
     depends_on:
       db:
