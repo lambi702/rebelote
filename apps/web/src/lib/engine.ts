@@ -3,7 +3,7 @@ import { Prisma, type Match, type Round, type Team, type Tournament } from '@pri
 import { prisma } from './prisma'
 import { generatePin, shortId, slugify } from './auth'
 import { invalidateLive } from './live-cache'
-import { defaultConfig, effectiveSwissRounds, parseConfig, type TournamentConfig } from '@rebelote/tournament/config'
+import { effectiveSwissRounds, parseConfig, type TournamentConfig } from '@rebelote/tournament/config'
 import { computeStandings, pairKey, type RankMatch } from '@rebelote/tournament/ranking'
 import { pairRound, shuffle } from '@rebelote/tournament/pairing'
 import { buildBracket, bracketDepthOf, roundLabel, type BracketMatchSpec } from '@rebelote/tournament/bracket'
@@ -33,20 +33,21 @@ export const cryptoRandom = () => randomInt(0, 2 ** 32) / 2 ** 32
 /** Transactions qui créent beaucoup de lignes (tableaux de 64) : marge sur un VPS lent. */
 const LONG_TX = { timeout: 30_000, maxWait: 10_000 }
 
-// --- Tournoi actif ---------------------------------------------------------------
+// --- Concours (multi-tenant) ------------------------------------------------------
+// v2 : plus de « tournoi actif unique ». Chaque opération reçoit l'id du concours,
+// déjà résolu (et autorisé) par la route. Le verrou reste PAR concours : aucune
+// contention entre deux concours qui se jouent le même soir.
 
-export async function getActiveTournament(db: Db = prisma): Promise<Tournament> {
-  // Le plus ancien non archivé : tous les appels convergent même en cas de création concurrente.
-  const t = await db.tournament.findFirst({ where: { archivedAt: null }, orderBy: { createdAt: 'asc' } })
-  if (t) return t
-  await db.tournament.create({ data: { config: defaultConfig() as unknown as Prisma.InputJsonValue } })
-  return (await db.tournament.findFirst({ where: { archivedAt: null }, orderBy: { createdAt: 'asc' } }))!
+export async function getTournament(tournamentId: string, db: Db = prisma): Promise<Tournament> {
+  const t = await db.tournament.findUnique({ where: { id: tournamentId } })
+  if (!t) throw new EngineError('Concours introuvable', 404)
+  return t
 }
 
-async function lockTournament(tx: Tx): Promise<{ t: Tournament; cfg: TournamentConfig }> {
-  const active = await getActiveTournament(tx)
-  await tx.$executeRaw`SELECT id FROM "Tournament" WHERE id = ${active.id} FOR UPDATE`
-  const t = (await tx.tournament.findUnique({ where: { id: active.id } }))!
+async function lockTournament(tx: Tx, tournamentId: string): Promise<{ t: Tournament; cfg: TournamentConfig }> {
+  await tx.$executeRaw`SELECT id FROM "Tournament" WHERE id = ${tournamentId} FOR UPDATE`
+  const t = await tx.tournament.findUnique({ where: { id: tournamentId } })
+  if (!t) throw new EngineError('Concours introuvable', 404)
   return { t, cfg: parseConfig(t.config) }
 }
 
@@ -110,10 +111,21 @@ async function startTimer(db: Db, tournamentId: string, label: string, durationS
 
 // --- Doublettes ----------------------------------------------------------------
 
-export async function createTeam(input: { name?: string; player1?: string; player2?: string }) {
+/**
+ * Inscription d'une doublette. `online` = inscription publique en ligne (sans
+ * compte) : seulement si le mode d'inscription le permet, avant le début, et
+ * dans la limite de `maxTeams` (vérifiée sous le verrou du concours).
+ */
+export async function createTeam(tournamentId: string, input: { name?: string; player1?: string; player2?: string }, opts: { online?: boolean } = {}) {
   const name = (input.name ?? '').trim().slice(0, 40)
   const team = await prisma.$transaction(async (tx) => {
-    const { t } = await lockTournament(tx)
+    const { t } = await lockTournament(tx, tournamentId)
+    if (opts.online) {
+      if (t.registrationMode === 'ONSITE') throw new EngineError('Inscriptions sur place uniquement, au comptoir.', 403)
+      if (t.phase !== 'SETUP') throw new EngineError('Le concours a commencé : inscriptions en ligne closes.', 409)
+      if (t.maxTeams && (await tx.team.count({ where: { tournamentId: t.id } })) >= t.maxTeams) throw new EngineError('Complet !', 409)
+      if (!name) throw new EngineError('Nom de la doublette requis')
+    }
     if (t.phase === 'BRACKETS' || t.phase === 'FINISHED') throw new EngineError('Les tableaux ont commencé : inscriptions closes.')
     const published = await tx.round.count({ where: { tournamentId: t.id, bracket: 'SWISS', publishedAt: { not: null } } })
     if (published >= 2) throw new EngineError('Inscriptions closes après la publication du tour 2.')
@@ -131,15 +143,15 @@ export async function createTeam(input: { name?: string; player1?: string; playe
       },
     })
   })
-  invalidateLive()
+  invalidateLive(tournamentId)
   return team
 }
 
 // --- La Mêlée : génération, échange, publication ----------------------------------
 
-export async function generateSwissRound() {
+export async function generateSwissRound(tournamentId: string) {
   const roundId = await prisma.$transaction(async (tx) => {
-    const { t, cfg } = await lockTournament(tx)
+    const { t, cfg } = await lockTournament(tx, tournamentId)
     if (t.phase !== 'SETUP' && t.phase !== 'SWISS') throw new EngineError('La Mêlée est terminée.')
     const { teams, rounds } = await loadState(tx, t.id)
     const swiss = rounds.filter((r) => r.bracket === 'SWISS')
@@ -180,9 +192,9 @@ export async function generateSwissRound() {
   return roundId
 }
 
-export async function swapInPreview(roundId: string, x: string, y: string) {
+export async function swapInPreview(tournamentId: string, roundId: string, x: string, y: string) {
   await prisma.$transaction(async (tx) => {
-    const { t } = await lockTournament(tx)
+    const { t } = await lockTournament(tx, tournamentId)
     const round = await tx.round.findUnique({ where: { id: roundId }, include: { matches: true } })
     if (!round || round.tournamentId !== t.id || round.bracket !== 'SWISS') throw new EngineError('Tour introuvable', 404)
     if (round.publishedAt) throw new EngineError('Tour déjà publié : on ne peut plus échanger.')
@@ -209,9 +221,9 @@ export async function swapInPreview(roundId: string, x: string, y: string) {
   })
 }
 
-export async function discardPreview(roundId: string) {
+export async function discardPreview(tournamentId: string, roundId: string) {
   await prisma.$transaction(async (tx) => {
-    const { t } = await lockTournament(tx)
+    const { t } = await lockTournament(tx, tournamentId)
     const round = await tx.round.findUnique({ where: { id: roundId } })
     if (!round || round.tournamentId !== t.id) throw new EngineError('Tour introuvable', 404)
     if (round.publishedAt) throw new EngineError('Tour déjà publié.')
@@ -219,9 +231,9 @@ export async function discardPreview(roundId: string) {
   })
 }
 
-export async function publishSwissRound(roundId: string, by: string) {
+export async function publishSwissRound(tournamentId: string, roundId: string, by: string) {
   await prisma.$transaction(async (tx) => {
-    const { t, cfg } = await lockTournament(tx)
+    const { t, cfg } = await lockTournament(tx, tournamentId)
     const round = await tx.round.findUnique({ where: { id: roundId }, include: { matches: true } })
     if (!round || round.tournamentId !== t.id || round.bracket !== 'SWISS') throw new EngineError('Tour introuvable', 404)
     if (round.publishedAt) throw new EngineError('Tour déjà publié.')
@@ -237,8 +249,8 @@ export async function publishSwissRound(roundId: string, by: string) {
       detail: `${round.matches.filter((m) => !m.isBye).length} parties${byeTeam ? ` · Exempt : ${teamName(byeTeam)}` : ''}`, by,
     })
   })
-  invalidateLive()
-  await maybeSimulate()
+  invalidateLive(tournamentId)
+  await maybeSimulate(tournamentId)
 }
 
 // --- Encodage des scores ----------------------------------------------------------
@@ -256,7 +268,11 @@ type PostEvent =
   | { kind: 'VALIDATED'; matchId: string }
   | { kind: 'DISPUTED'; matchId: string }
 
-export async function applyScore(matchId: string, actor: Actor, input: ScoreInput): Promise<{ status: string; duplicate: boolean }> {
+/**
+ * `tournamentId` = concours de la route : une partie d'un autre concours est
+ * introuvable (404), même pour un staff ou une doublette authentifiés ailleurs.
+ */
+export async function applyScore(tournamentId: string, matchId: string, actor: Actor, input: ScoreInput): Promise<{ status: string; duplicate: boolean }> {
   const clientRequestId = 'clientRequestId' in input && input.clientRequestId ? String(input.clientRequestId).slice(0, 80) : null
   let events: PostEvent[] = []
   let result: { status: string; duplicate: boolean }
@@ -264,6 +280,8 @@ export async function applyScore(matchId: string, actor: Actor, input: ScoreInpu
     result = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT id FROM "Match" WHERE id = ${matchId} FOR UPDATE`
       // Idempotence (vérifiée SOUS le verrou) : un renvoi après coupure réseau ne rejoue rien.
+      const owner = await tx.match.findUnique({ where: { id: matchId }, select: { round: { select: { tournamentId: true } } } })
+      if (!owner || owner.round.tournamentId !== tournamentId) throw new EngineError('Partie introuvable', 404)
       if (clientRequestId) {
         const dup = await tx.scoreSubmission.findUnique({ where: { clientRequestId } })
         if (dup) {
@@ -277,7 +295,7 @@ export async function applyScore(matchId: string, actor: Actor, input: ScoreInpu
       })
       if (!match) throw new EngineError('Partie introuvable', 404)
       const t = await tx.tournament.findUnique({ where: { id: match.round.tournamentId } })
-      if (!t || t.archivedAt) throw new EngineError('Tournoi archivé', 409)
+      if (!t) throw new EngineError('Concours introuvable', 404)
       const cfg = parseConfig(t.config)
       if (!isPlayable(match, match.round)) throw new EngineError('Cette partie n’est pas encore publiée.', 409)
       if (match.isBye) throw new EngineError('Exempt : rien à encoder.', 409)
@@ -398,8 +416,8 @@ export async function applyScore(matchId: string, actor: Actor, input: ScoreInpu
     }
     throw err
   }
-  invalidateLive()
-  if (events.length) await afterScore(events, actor)
+  invalidateLive(tournamentId)
+  if (events.length) await afterScore(tournamentId, events, actor)
   return result
 }
 
@@ -461,7 +479,7 @@ async function freeTable(tx: Tx, tournamentId: string): Promise<number> {
 }
 
 /** Annonces (écran) et transitions automatiques après un score. Hors transaction. */
-async function afterScore(events: PostEvent[], actor: Actor) {
+async function afterScore(tournamentId: string, events: PostEvent[], actor: Actor) {
   for (const ev of events) {
     const match = await prisma.match.findUnique({ where: { id: ev.matchId }, include: { round: true, teamA: true, teamB: true } })
     if (!match || !match.teamA || !match.teamB) continue
@@ -503,7 +521,7 @@ async function afterScore(events: PostEvent[], actor: Actor) {
       await maybeAnnounceLeader(tid, match.round.number)
     }
   }
-  invalidateLive()
+  invalidateLive(tournamentId)
 }
 
 /**
@@ -565,9 +583,9 @@ export function parseDraft(raw: unknown): BracketDraft | null {
   return { main: list(d.main), losers: list(d.losers) }
 }
 
-export async function draftBrackets(mainSize: number, losersSize: number) {
+export async function draftBrackets(tournamentId: string, mainSize: number, losersSize: number) {
   await prisma.$transaction(async (tx) => {
-    const { t, cfg } = await lockTournament(tx)
+    const { t, cfg } = await lockTournament(tx, tournamentId)
     if (t.phase !== 'SWISS') throw new EngineError('Les tableaux se composent à la fin de la Mêlée.')
     const { teams, rounds } = await loadState(tx, t.id)
     const open = rounds.filter((r) => r.bracket === 'SWISS' && r.publishedAt).flatMap((r) => r.matches).filter((m) => m.status !== 'VALIDATED').length
@@ -578,12 +596,12 @@ export async function draftBrackets(mainSize: number, losersSize: number) {
     const draft: BracketDraft = { main: order.slice(0, q), losers: l >= 2 ? order.slice(q, q + l) : [] }
     await tx.tournament.update({ where: { id: t.id }, data: { bracketDraft: draft } })
   })
-  invalidateLive()
+  invalidateLive(tournamentId)
 }
 
-export async function updateDraft(draft: BracketDraft) {
+export async function updateDraft(tournamentId: string, draft: BracketDraft) {
   await prisma.$transaction(async (tx) => {
-    const { t } = await lockTournament(tx)
+    const { t } = await lockTournament(tx, tournamentId)
     if (t.phase !== 'SWISS') throw new EngineError('Tableaux déjà publiés.')
     const active = new Set((await tx.team.findMany({ where: { tournamentId: t.id, status: 'ACTIVE' }, select: { id: true } })).map((x) => x.id))
     const all = [...draft.main, ...draft.losers]
@@ -594,9 +612,9 @@ export async function updateDraft(draft: BracketDraft) {
   })
 }
 
-export async function publishBrackets(by: string) {
+export async function publishBrackets(tournamentId: string, by: string) {
   await prisma.$transaction(async (tx) => {
-    const { t, cfg } = await lockTournament(tx)
+    const { t, cfg } = await lockTournament(tx, tournamentId)
     if (t.phase !== 'SWISS') throw new EngineError('Les tableaux se publient à la fin de la Mêlée.')
     const draft = parseDraft(t.bracketDraft)
     if (!draft || draft.main.length < 2) throw new EngineError('Composez d’abord les tableaux (au moins 2 doublettes en Atout).')
@@ -634,8 +652,8 @@ export async function publishBrackets(by: string) {
     })
     await publishWaveTx(tx, t, cfg, 1, by)
   }, LONG_TX)
-  invalidateLive()
-  await maybeSimulate()
+  invalidateLive(tournamentId)
+  await maybeSimulate(tournamentId)
 }
 
 function specToMatch(s: BracketMatchSpec, roundId: string): Prisma.MatchUncheckedCreateInput {
@@ -646,9 +664,9 @@ function specToMatch(s: BracketMatchSpec, roundId: string): Prisma.MatchUnchecke
   }
 }
 
-export async function publishNextWave(by: string) {
+export async function publishNextWave(tournamentId: string, by: string) {
   await prisma.$transaction(async (tx) => {
-    const { t, cfg } = await lockTournament(tx)
+    const { t, cfg } = await lockTournament(tx, tournamentId)
     if (t.phase !== 'BRACKETS') throw new EngineError('Pas de tableaux en cours.')
     const rounds = await tx.round.findMany({ where: { tournamentId: t.id, bracket: { in: ['MAIN', 'LOSERS'] } }, include: { matches: true } })
     const current = Math.max(0, ...rounds.filter((r) => r.publishedAt).map((r) => r.number))
@@ -658,8 +676,8 @@ export async function publishNextWave(by: string) {
     if (open > 0) throw new EngineError(`Vague ${current} pas terminée : ${open} partie(s) à valider.`)
     await publishWaveTx(tx, t, cfg, next, by)
   }, LONG_TX)
-  invalidateLive()
-  await maybeSimulate()
+  invalidateLive(tournamentId)
+  await maybeSimulate(tournamentId)
 }
 
 async function publishWaveTx(tx: Tx, t: Tournament, cfg: TournamentConfig, wave: number, by: string) {
@@ -689,9 +707,9 @@ async function publishWaveTx(tx: Tx, t: Tournament, cfg: TournamentConfig, wave:
   if (wave > 1) await addActivity(tx, t.id, { kind: 'ROUND', title: `${label} : à vos tables !`, detail: `Vague ${wave} des tableaux`, by })
 }
 
-export async function finishTournament(by: string) {
+export async function finishTournament(tournamentId: string, by: string) {
   await prisma.$transaction(async (tx) => {
-    const { t } = await lockTournament(tx)
+    const { t } = await lockTournament(tx, tournamentId)
     if (t.phase === 'FINISHED') throw new EngineError('Déjà terminé.')
     if (t.phase === 'SETUP') throw new EngineError('Le tournoi n’a pas commencé.')
     const open = await tx.match.count({ where: { round: { tournamentId: t.id, publishedAt: { not: null } }, status: { not: 'VALIDATED' } } })
@@ -699,13 +717,13 @@ export async function finishTournament(by: string) {
     await tx.tournament.update({ where: { id: t.id }, data: { phase: 'FINISHED', timerStartedAt: null } })
     await addActivity(tx, t.id, { kind: 'INFO', title: 'Tournoi terminé', detail: 'Merci à toutes les doublettes !', by })
   })
-  invalidateLive()
+  invalidateLive(tournamentId)
 }
 
 // --- Chrono -------------------------------------------------------------------------
 
-export async function timerAction(action: 'pause' | 'resume' | 'add' | 'restart' | 'stop', minutes = 5) {
-  const t = await getActiveTournament()
+export async function timerAction(tournamentId: string, action: 'pause' | 'resume' | 'add' | 'restart' | 'stop', minutes = 5) {
+  const t = await getTournament(tournamentId)
   const now = new Date()
   if (!t.timerStartedAt && action !== 'restart') throw new EngineError('Aucun chrono en cours.')
   const cfg = parseConfig(t.config)
@@ -718,20 +736,16 @@ export async function timerAction(action: 'pause' | 'resume' | 'add' | 'restart'
   if (action === 'restart') data = { timerStartedAt: now, timerPausedAt: null, timerPausedSec: 0, timerDurationSec: cfg.roundDurationMin * 60 }
   if (action === 'stop') data = { timerStartedAt: null, timerPausedAt: null }
   await prisma.tournament.update({ where: { id: t.id }, data })
-  invalidateLive()
+  invalidateLive(tournamentId)
 }
 
 // --- Remises à zéro ------------------------------------------------------------------
 
-export async function resetTournament(mode: 'rounds' | 'all' | 'archive') {
+/** « Archiver » (v1) est remplacé par « Dupliquer ce concours » (concours.ts). */
+export async function resetTournament(tournamentId: string, mode: 'rounds' | 'all') {
   await prisma.$transaction(async (tx) => {
-    const { t } = await lockTournament(tx)
+    const { t } = await lockTournament(tx, tournamentId)
     const clean = { phase: 'SETUP' as const, bracketDraft: Prisma.DbNull, timerStartedAt: null, timerPausedAt: null, timerPausedSec: 0, timerLabel: '' }
-    if (mode === 'archive') {
-      await tx.tournament.update({ where: { id: t.id }, data: { archivedAt: new Date(), timerStartedAt: null } })
-      await tx.tournament.create({ data: { name: t.name, subtitle: '', config: t.config as Prisma.InputJsonValue } })
-      return
-    }
     await tx.round.deleteMany({ where: { tournamentId: t.id } })
     await tx.activity.deleteMany({ where: { tournamentId: t.id } })
     await tx.setting.deleteMany({ where: { key: { startsWith: onceKey(t.id, '') } } })
@@ -739,27 +753,29 @@ export async function resetTournament(mode: 'rounds' | 'all' | 'archive') {
     else await tx.team.updateMany({ where: { tournamentId: t.id }, data: { status: 'ACTIVE' } })
     await tx.tournament.update({ where: { id: t.id }, data: clean })
   })
-  invalidateLive()
+  invalidateLive(tournamentId)
 }
 
 // --- Simulation (démo uniquement — DOIT rester OFF en prod) ----------------------------
 
-export async function isSimulationOn(): Promise<boolean> {
-  const row = await prisma.setting.findUnique({ where: { key: 'simulation' } })
-  return Boolean((row?.value as { enabled?: boolean } | null)?.enabled)
+// v2 : le réglage est une colonne du concours (v1 : clé globale Setting.simulation).
+export async function isSimulationOn(tournamentId: string): Promise<boolean> {
+  const t = await prisma.tournament.findUnique({ where: { id: tournamentId }, select: { simulation: true } })
+  return Boolean(t?.simulation)
 }
 
-export async function setSimulation(enabled: boolean) {
-  await prisma.setting.upsert({ where: { key: 'simulation' }, create: { key: 'simulation', value: { enabled } }, update: { value: { enabled } } })
+export async function setSimulation(tournamentId: string, enabled: boolean) {
+  await prisma.tournament.update({ where: { id: tournamentId }, data: { simulation: enabled } })
+  invalidateLive(tournamentId)
 }
 
-async function maybeSimulate() {
-  if (await isSimulationOn()) await simulatePending()
+async function maybeSimulate(tournamentId: string) {
+  if (await isSimulationOn(tournamentId)) await simulatePending(tournamentId)
 }
 
 /** Remplit des scores plausibles sur toutes les parties jouables non validées. */
-export async function simulatePending(): Promise<number> {
-  const t = await getActiveTournament()
+export async function simulatePending(tournamentId: string): Promise<number> {
+  const t = await getTournament(tournamentId)
   const cfg = parseConfig(t.config)
   let done = 0
   for (let pass = 0; pass < 20; pass++) {
@@ -774,7 +790,7 @@ export async function simulatePending(): Promise<number> {
     for (const m of open) {
       const [a, b] = plausibleScore(rulesFor(cfg, m.round.bracket))
       try {
-        await applyScore(m.id, { kind: 'sim' }, { action: 'STAFF_SET', scoreA: a, scoreB: b })
+        await applyScore(t.id, m.id, { kind: 'sim' }, { action: 'STAFF_SET', scoreA: a, scoreB: b })
         done++
       } catch (err) {
         console.error('[simulation]', (err as Error).message)

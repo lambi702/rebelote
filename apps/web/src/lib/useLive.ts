@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import type { LiveState } from './live-types'
+import { useConcours } from '@/components/ConcoursContext'
 
 /**
  * État live partagé (classement, parties, tableaux, annonces) : SSE sur
@@ -9,7 +10,9 @@ import type { LiveState } from './live-types'
  * EventSource échoue (proxy, réseau mobile capricieux...). Reconnexion SSE
  * retentée périodiquement.
  */
-export function useLive(pollMs = 5000): { data: LiveState | null; live: boolean; stale: boolean } {
+export function useLive(pollMs = 5000): { data: LiveState | null; live: boolean; stale: boolean; missing: boolean } {
+  const { slug } = useConcours()
+  const [missing, setMissing] = useState(false)
   const [data, setData] = useState<LiveState | null>(null)
   const [live, setLive] = useState(false)
   const [lastAt, setLastAt] = useState(0)
@@ -28,8 +31,9 @@ export function useLive(pollMs = 5000): { data: LiveState | null; live: boolean;
     }
     const poll = async () => {
       try {
-        const res = await fetch('/api/live', { cache: 'no-store' })
+        const res = await fetch(`/api/concours/${slug}/live`, { cache: 'no-store' })
         if (res.ok) accept(await res.json())
+        else if (res.status === 404 && !cancelled) setMissing(true)
       } catch { /* prochain tick */ }
     }
     const startPolling = () => {
@@ -45,7 +49,7 @@ export function useLive(pollMs = 5000): { data: LiveState | null; live: boolean;
     const connect = () => {
       if (cancelled) return
       try {
-        es = new EventSource('/api/live/stream')
+        es = new EventSource(`/api/concours/${slug}/live/stream`)
         es.onmessage = (event) => {
           setLive(true)
           stopPolling()
@@ -70,9 +74,9 @@ export function useLive(pollMs = 5000): { data: LiveState | null; live: boolean;
       if (retry) clearTimeout(retry)
       clearInterval(tick)
     }
-  }, [pollMs])
+  }, [pollMs, slug])
 
-  return { data, live, stale: lastAt > 0 && now - lastAt > 30000 }
+  return { data, live, stale: lastAt > 0 && now - lastAt > 30000, missing }
 }
 
 /** Re-render toutes les `ms` (horloges, "il y a 2 min"). */
@@ -85,17 +89,18 @@ export function useNow(ms = 1000) {
   return now
 }
 
-/** Mémorise "ma doublette" sur ce téléphone (simple confort, rien de sensible). */
+/** Mémorise "ma doublette" sur ce téléphone, PAR CONCOURS (simple confort, rien de sensible). */
 export function useMyTeam(): [string | null, (slug: string | null) => void] {
+  const key = `rb_my_team_${useConcours().slug}`
   const [slug, setSlug] = useState<string | null>(null)
   useEffect(() => {
-    try { setSlug(localStorage.getItem('rb_my_team')) } catch { /* navigation privée */ }
-  }, [])
+    try { setSlug(localStorage.getItem(key)) } catch { /* navigation privée */ }
+  }, [key])
   const update = (next: string | null) => {
     setSlug(next)
     try {
-      if (next) localStorage.setItem('rb_my_team', next)
-      else localStorage.removeItem('rb_my_team')
+      if (next) localStorage.setItem(key, next)
+      else localStorage.removeItem(key)
     } catch { /* ignore */ }
   }
   return [slug, update]

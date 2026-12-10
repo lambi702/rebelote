@@ -33,12 +33,49 @@ enum TeamStatus {
   WITHDRAWN
 }
 
-/// Un tournoi = une soirée. Un seul actif (archivedAt null) à la fois ;
-/// « archiver et recommencer » crée une nouvelle ligne.
+enum Visibility {
+  /// Listé dans l'annuaire /concours.
+  PUBLIC
+  /// Accessible par lien, pas listé.
+  UNLISTED
+  /// Réservé au staff et aux doublettes du concours.
+  PRIVATE
+}
+
+enum RegistrationMode {
+  /// Inscription au comptoir uniquement (par le staff).
+  ONSITE
+  /// En ligne uniquement (le staff peut toujours inscrire).
+  ONLINE
+  BOTH
+}
+
+enum TournamentRoleKind {
+  OWNER
+  CO_ORGANIZER
+  REFEREE
+}
+
+/// Un concours = une soirée, avec son organisateur (multi-tenant, v2).
+/// « Dupliquer ce concours » crée une nouvelle ligne (même config, nouveau slug).
 model Tournament {
   id          String    @id @default(cuid())
+  /// URL publique /concours/{slug}. Ne change jamais.
+  slug        String    @unique
+  ownerId     String
+  owner       User      @relation("OwnedTournaments", fields: [ownerId], references: [id])
+  /// Club de rattachement (modèle Club en phase 4) : simple colonne pour l'instant.
+  clubId      String?
+  visibility  Visibility @default(UNLISTED)
+  registrationMode RegistrationMode @default(ONSITE)
   name        String    @default("La Rebelote")
   subtitle    String    @default("")
+  venueName   String    @default("")
+  venueAddress String   @default("")
+  venueLat    Float?
+  venueLng    Float?
+  startsAt    DateTime?
+  maxTeams    Int?
   phase       Phase     @default(SETUP)
   /// Paramètres §5.1 + cagnotte §7, toujours relus via parseConfig() (zod).
   config      Json
@@ -50,12 +87,35 @@ model Tournament {
   timerDurationSec Int     @default(0)
   timerPausedAt  DateTime?
   timerPausedSec Int       @default(0)
-  archivedAt  DateTime?
+  /// Démo uniquement : remplit des scores plausibles (ex-Setting.simulation, global en v1).
+  simulation  Boolean   @default(false)
+  /// Concours d'origine si dupliqué.
+  duplicatedFromId String?
   createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
   teams      Team[]
   rounds     Round[]
   activities Activity[]
+  roles      TournamentRole[]
+  referees   Referee[]
+
+  @@index([visibility, startsAt])
+  @@index([ownerId])
+}
+
+/// Rôle d'un compte sur un concours. OWNER/CO_ORGANIZER = organisateur v1, REFEREE = arbitre v1.
+model TournamentRole {
+  id           String     @id @default(cuid())
+  tournamentId String
+  tournament   Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role         TournamentRoleKind
+  createdAt    DateTime   @default(now())
+
+  @@unique([tournamentId, userId])
+  @@index([userId])
 }
 
 model Team {
@@ -164,22 +224,20 @@ model ScoreSubmission {
   @@index([matchId])
 }
 
-model AdminUser {
-  id           String   @id @default(cuid())
-  email        String   @unique
-  passwordHash String
-  displayName  String
-  createdAt    DateTime @default(now())
-}
-
-/// Arbitre : créé par un organisateur UNIQUEMENT (jamais d'auto-création, cf. ferme-trophy).
+/// Arbitre sans compte (nom + PIN), propre à UN concours. Créé par un organisateur
+/// UNIQUEMENT (jamais d'auto-création, cf. ferme-trophy).
 model Referee {
-  id        String   @id @default(cuid())
-  name      String   @unique
-  pinHash   String
-  createdAt DateTime @default(now())
+  id           String     @id @default(cuid())
+  tournamentId String
+  tournament   Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  name         String
+  pinHash      String
+  createdAt    DateTime   @default(now())
+
+  @@unique([tournamentId, name])
 }
 
+/// Clés techniques. Seules restent les clés « once:<tournoi>:… » (annonces une seule fois).
 model Setting {
   key       String   @id
   value     Json
@@ -201,4 +259,80 @@ model Activity {
   createdAt    DateTime   @default(now())
 
   @@index([tournamentId, createdAt])
+}
+
+// --- Comptes (Better Auth) ------------------------------------------------------------
+
+model User {
+  id            String    @id @default(cuid())
+  /// Nom affiché.
+  name          String
+  email         String    @unique
+  emailVerified Boolean   @default(false)
+  image         String?
+  /// Pseudo unique (plugin username de Better Auth, normalisé en minuscules).
+  username      String?   @unique
+  displayUsername String?
+  region        String?
+  /// Case « j'ai au moins 16 ans » cochée à l'inscription.
+  ageConfirmedAt DateTime?
+  /// Compte supprimé (anonymisé) : la ligne reste pour l'historique des concours.
+  deletedAt     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  sessions  Session[]
+  accounts  Account[]
+  roles     TournamentRole[]
+  ownedTournaments Tournament[] @relation("OwnedTournaments")
+
+  @@map("user")
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  expiresAt DateTime
+  token     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id @default(cuid())
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  /// Hash bcrypt (comptes « credential »), y compris ceux repris des AdminUser v1.
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id @default(cuid())
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+  @@map("verification")
 }

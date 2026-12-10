@@ -1,11 +1,11 @@
 'use client'
 
-import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useNow } from '@/lib/useLive'
 import type { LiveState } from '@/lib/live-types'
 import { useTimer } from '@/components/ui'
 import { useStaff } from './StaffContext'
+import { CLink, useConcours } from '@/components/ConcoursContext'
 
 export function Section({ title, right, children, className = '' }: { title: string; right?: React.ReactNode; children: React.ReactNode; className?: string }) {
   return (
@@ -42,7 +42,7 @@ export function ProgressBar({ data }: { data: LiveState }) {
 export function TimerControls() {
   const { live, act } = useStaff()
   const t = useTimer(live?.timer ?? null)
-  const op = (o: string, minutes?: number) => act('/api/tournament/actions', 'POST', { action: 'timer', op: o, minutes })
+  const op = (o: string, minutes?: number) => act('/actions', 'POST', { action: 'timer', op: o, minutes })
   if (!live) return null
   return (
     <div className="card-felt flex flex-wrap items-center gap-2 p-3">
@@ -63,6 +63,7 @@ export function TimerControls() {
 /** Le gros bouton du moment : ce que l'organisation doit faire maintenant. */
 export function PrimaryAction() {
   const { live, overview, isAdmin, act } = useStaff()
+  const concours = useConcours()
   const router = useRouter()
   if (!live || !overview) return null
   const p = live.progress
@@ -72,23 +73,23 @@ export function PrimaryAction() {
   const nextWave = live.rounds.some((r) => r.bracket !== 'SWISS' && r.number === live.stage.wave + 1)
 
   const generate = async () => {
-    const res = await act('/api/tournament/actions', 'POST', { action: 'generate' })
-    if (res.ok) router.push('/staff/tour')
+    const res = await act('/actions', 'POST', { action: 'generate' })
+    if (res.ok) router.push(concours.path('/staff/tour'))
   }
   let node: React.ReactNode = null
-  if (overview.preview) node = <Link href="/staff/tour" className="btn-brass w-full text-lg">Vérifier et publier le tour {overview.preview.number}</Link>
+  if (overview.preview) node = <CLink href="/staff/tour" className="btn-brass w-full text-lg">Vérifier et publier le tour {overview.preview.number}</CLink>
   else if (phase === 'SETUP') {
     node = overview.counts.active >= 2
       ? <button onClick={generate} disabled={!isAdmin} className="btn-brass w-full text-lg">Tirer au sort le tour 1</button>
-      : <Link href="/staff/doublettes" className="btn-brass w-full text-lg">Inscrire les doublettes</Link>
+      : <CLink href="/staff/doublettes" className="btn-brass w-full text-lg">Inscrire les doublettes</CLink>
   } else if (phase === 'SWISS') {
-    if (!done) node = <Link href="/staff/parties" className="btn-ghost w-full text-lg">Suivre les parties du tour {live.stage.swissRound}</Link>
+    if (!done) node = <CLink href="/staff/parties" className="btn-ghost w-full text-lg">Suivre les parties du tour {live.stage.swissRound}</CLink>
     else if (live.stage.swissRound < R) node = <button onClick={generate} disabled={!isAdmin} className="btn-brass w-full text-lg">Générer le tour {live.stage.swissRound + 1}</button>
-    else node = <Link href="/staff/tableaux" className="btn-brass w-full text-lg">Composer les tableaux</Link>
+    else node = <CLink href="/staff/tableaux" className="btn-brass w-full text-lg">Composer les tableaux</CLink>
   } else if (phase === 'BRACKETS') {
-    if (done && nextWave) node = <button onClick={() => act('/api/tournament/actions', 'POST', { action: 'wave' }, 'Vague publiée')} disabled={!isAdmin} className="btn-brass w-full text-lg">Publier la vague {live.stage.wave + 1}</button>
-    else node = <Link href="/staff/parties" className="btn-ghost w-full text-lg">Suivre les parties des tableaux</Link>
-  } else node = <Link href="/" className="btn-ghost w-full text-lg">Voir les résultats</Link>
+    if (done && nextWave) node = <button onClick={() => act('/actions', 'POST', { action: 'wave' }, 'Vague publiée')} disabled={!isAdmin} className="btn-brass w-full text-lg">Publier la vague {live.stage.wave + 1}</button>
+    else node = <CLink href="/staff/parties" className="btn-ghost w-full text-lg">Suivre les parties des tableaux</CLink>
+  } else node = <CLink href="/" className="btn-ghost w-full text-lg">Voir les résultats</CLink>
 
   return (
     <div className="space-y-1">
@@ -111,14 +112,14 @@ export function Alerts() {
   return (
     <div className="space-y-2">
       {disputes.map((m) => (
-        <Link key={m.id} href={`/staff/parties?f=DISPUTED`} className="flex items-center gap-3 rounded-lg bg-rb-red/20 px-3 py-2 text-sm ring-1 ring-rb-red/50">
+        <CLink key={m.id} href={`/staff/parties?f=DISPUTED`} className="flex items-center gap-3 rounded-lg bg-rb-red/20 px-3 py-2 text-sm ring-1 ring-rb-red/50">
           <span className="text-lg">⚠</span><span className="flex-1"><b>Litige{m.tableLabel ? ` table ${m.tableLabel}` : ''}</b> · {name(m.teamAId)} – {name(m.teamBId)}</span><span className="underline">Trancher</span>
-        </Link>
+        </CLink>
       ))}
       {slow.map((m) => (
-        <Link key={m.id} href={`/staff/parties?f=SUBMITTED`} className="flex items-center gap-3 rounded-lg bg-rb-amber/15 px-3 py-2 text-sm ring-1 ring-rb-amber/50">
+        <CLink key={m.id} href={`/staff/parties?f=SUBMITTED`} className="flex items-center gap-3 rounded-lg bg-rb-amber/15 px-3 py-2 text-sm ring-1 ring-rb-amber/50">
           <span className="text-lg">⏳</span><span className="flex-1"><b>Table {m.tableLabel}</b> attend une confirmation depuis {Math.floor((now - new Date(m.submittedAt!).getTime()) / 60000)} min</span>
-        </Link>
+        </CLink>
       ))}
     </div>
   )

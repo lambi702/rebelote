@@ -1,6 +1,6 @@
 import { prisma } from './prisma'
 import { cachedLive } from './live-cache'
-import { getActiveTournament, isPlayable, loadState, swissStandings } from './engine'
+import { getTournament, isPlayable, loadState, swissStandings } from './engine'
 import { effectiveLosersBracketSize, effectiveMainBracketSize, effectiveSwissRounds, parseConfig, tableLabel } from '@rebelote/tournament/config'
 import { bracketPlacements, roundLabel, winnerLoser, type BracketMatchState } from '@rebelote/tournament/bracket'
 import { computePrizes } from '@rebelote/tournament/prizes'
@@ -12,12 +12,12 @@ export { invalidateLive } from './live-cache'
  * État live complet, recalculé à la volée (aucun agrégat stocké) depuis les
  * parties validées. Public : jamais de PIN ni de score non confirmé ici.
  */
-export function getLiveState(): Promise<LiveState> {
-  return cachedLive(computeLiveState)
+export function getLiveState(tournamentId: string): Promise<LiveState> {
+  return cachedLive(tournamentId, () => computeLiveState(tournamentId))
 }
 
-async function computeLiveState(): Promise<LiveState> {
-  const t = await getActiveTournament()
+async function computeLiveState(tournamentId: string): Promise<LiveState> {
+  const t = await getTournament(tournamentId)
   const cfg = parseConfig(t.config)
   const [{ teams, rounds }, activity] = await Promise.all([
     loadState(prisma, t.id),
@@ -141,7 +141,10 @@ async function computeLiveState(): Promise<LiveState> {
 
   return {
     generatedAt: new Date().toISOString(),
-    tournament: { id: t.id, name: t.name, subtitle: t.subtitle, phase: t.phase },
+    tournament: {
+      id: t.id, slug: t.slug, name: t.name, subtitle: t.subtitle, phase: t.phase,
+      venueName: t.venueName, startsAt: t.startsAt?.toISOString() ?? null, simulation: t.simulation,
+    },
     rules: {
       matchMode: cfg.matchMode, donnes: cfg.donnesPerMatch, target: cfg.targetPoints,
       bracketMatchMode: cfg.bracketMatchMode, bracketDonnes: cfg.bracketDonnes, bracketTarget: cfg.bracketTargetPoints,

@@ -1,58 +1,63 @@
 import { SignJWT, jwtVerify } from 'jose'
 import bcrypt from 'bcryptjs'
 import { randomInt } from 'node:crypto'
-import type { NextRequest, NextResponse } from 'next/server'
+import type { NextResponse } from 'next/server'
 
 const SECRET = new TextEncoder().encode(process.env.JWT_SECRET ?? 'dev-secret-change-me')
 
-export type Role = 'admin' | 'referee' | 'team'
+/**
+ * Sessions « sans compte » des concours IRL (v1), désormais SCOPÉES AU CONCOURS :
+ * - arbitre (nom + PIN) : cookie `rb_ref_<tournamentId>`, 14 h ;
+ * - doublette (PIN) : cookie `rb_team_<tournamentId>`, 24 h.
+ * Le JWT porte aussi `tid` : un jeton d'un concours est refusé sur un autre,
+ * même si on recopie le cookie sous un autre nom.
+ * Les organisateurs passent par les comptes (Better Auth, voir accounts.ts).
+ */
+export type PinRole = 'referee' | 'team'
 
-export const COOKIE_NAMES: Record<Role, string> = {
-  admin: 'rb_admin_session',
-  referee: 'rb_ref_session',
-  team: 'rb_team_session',
-}
+export const cookieName = (role: PinRole, tournamentId: string) => `${role === 'referee' ? 'rb_ref' : 'rb_team'}_${tournamentId}`
 
-/** Durée des sessions (secondes) : une soirée pour le staff, 24 h pour une doublette. */
-export const SESSION_TTL: Record<Role, number> = {
-  admin: 60 * 60 * 14,
+/** Durée des sessions (secondes) : une soirée pour l'arbitre, 24 h pour une doublette. */
+export const SESSION_TTL: Record<PinRole, number> = {
   referee: 60 * 60 * 14,
   team: 60 * 60 * 24,
 }
 
-export async function signSession(role: Role, id: string): Promise<string> {
-  return new SignJWT({ role, sub: id })
+export async function signSession(role: PinRole, id: string, tournamentId: string): Promise<string> {
+  return new SignJWT({ role, sub: id, tid: tournamentId })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
     .setExpirationTime(`${SESSION_TTL[role]}s`)
     .sign(SECRET)
 }
 
-export async function verifySession(token: string, expectedRole: Role): Promise<string | null> {
+export async function verifySession(token: string, expectedRole: PinRole, tournamentId: string): Promise<string | null> {
   try {
     const { payload } = await jwtVerify(token, SECRET)
-    if (payload.role !== expectedRole || typeof payload.sub !== 'string') return null
+    if (payload.role !== expectedRole || payload.tid !== tournamentId || typeof payload.sub !== 'string') return null
     return payload.sub
   } catch {
     return null
   }
 }
 
-export async function getSessionId(req: NextRequest, role: Role): Promise<string | null> {
-  const token = req.cookies.get(COOKIE_NAMES[role])?.value
+type CookieSource = { cookies: { get(name: string): { value: string } | undefined } }
+
+export async function getSessionId(req: CookieSource, role: PinRole, tournamentId: string): Promise<string | null> {
+  const token = req.cookies.get(cookieName(role, tournamentId))?.value
   if (!token) return null
-  return verifySession(token, role)
+  return verifySession(token, role, tournamentId)
 }
 
-export async function setSessionCookie(res: NextResponse, role: Role, id: string) {
-  res.cookies.set(COOKIE_NAMES[role], await signSession(role, id), {
+export async function setSessionCookie(res: NextResponse, role: PinRole, id: string, tournamentId: string) {
+  res.cookies.set(cookieName(role, tournamentId), await signSession(role, id, tournamentId), {
     // `secure` sauf en dev http (localhost l'accepte de toute façon dans Chrome, pas Safari).
     httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', path: '/', maxAge: SESSION_TTL[role],
   })
 }
 
-export function clearSessionCookie(res: NextResponse, role: Role) {
-  res.cookies.set(COOKIE_NAMES[role], '', { httpOnly: true, sameSite: 'lax', path: '/', maxAge: 0 })
+export function clearSessionCookie(res: NextResponse, role: PinRole, tournamentId: string) {
+  res.cookies.set(cookieName(role, tournamentId), '', { httpOnly: true, sameSite: 'lax', path: '/', maxAge: 0 })
 }
 
 export function hashSecret(secret: string): Promise<string> {

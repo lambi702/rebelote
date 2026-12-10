@@ -114,7 +114,7 @@ export type FinalRow = {
 
 export type LiveState = {
   generatedAt: string
-  tournament: { id: string; name: string; subtitle: string; phase: Phase }
+  tournament: { id: string; slug: string; name: string; subtitle: string; phase: Phase; venueName: string; startsAt: string | null; simulation: boolean }
   rules: {
     matchMode: 'DONNES' | 'TARGET'
     donnes: number

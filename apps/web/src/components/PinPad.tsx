@@ -2,11 +2,13 @@
 
 import { useState } from 'react'
 import { NumPad, api } from './ui'
+import { useConcours } from './ConcoursContext'
 
 /** Déverrouillage par PIN 5 chiffres, pavé géant, envoi automatique au 5e chiffre. */
 export default function PinPad({ slug, title, hint, onUnlocked }: {
   slug?: string; title: string; hint?: string; onUnlocked: (res: { id: string; slug: string }) => void
 }) {
+  const concours = useConcours()
   const [pin, setPin] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -14,7 +16,7 @@ export default function PinPad({ slug, title, hint, onUnlocked }: {
   const submit = async (value: string) => {
     setBusy(true)
     setError('')
-    const res = await api<{ id: string; slug: string }>('/api/team/unlock', 'POST', { slug, pin: value })
+    const res = await api<{ id: string; slug: string }>(concours.api('/team/unlock'), 'POST', { slug, pin: value })
     setBusy(false)
     if (res.ok) return onUnlocked(res.data)
     setPin('')
