@@ -51,14 +51,9 @@ export function GameTable({ snap, link, pending, chats, api, bindEvents, notice 
   const [sheet, setSheet] = useState<null | 'last' | 'scores' | 'chat' | 'menu'>(null)
   const [nudged, setNudged] = useState(false)
   const [rematchAsked, setRematchAsked] = useState(false)
-  const [mounted, setMounted] = useState(false)
   const holdTimers = useRef<ReturnType<typeof setTimeout>[]>([])
 
   useWakeLock(table.status === 'PLAYING')
-  useEffect(() => {
-    const t = setTimeout(() => setMounted(true), 400)
-    return () => clearTimeout(t)
-  }, [])
 
   const bubble = useCallback((seat: Seat, text: string, tone: Bubble['tone'], ms = 1800) => {
     const key = Date.now() + Math.random()
@@ -165,6 +160,10 @@ export function GameTable({ snap, link, pending, chats, api, bindEvents, notice 
 
   // Pli affiché au centre.
   const trickCards = held?.cards ?? view.currentTrick?.cards ?? []
+  // Ce qui est déjà sur la table à l'ouverture (ou à la reconnexion) n'est pas animé.
+  const initialIds = useRef<Set<string> | null>(null)
+  if (initialIds.current === null) initialIds.current = new Set([...trickCards.map((t) => cardId(t.card)), ...(view.turnedCard ? [`turned-${view.dealNumber}`] : [])])
+  const animate = (id: string) => !initialIds.current!.has(id)
   const roundBids = useMemo(() => {
     const m: Partial<Record<Seat, { action: 'PASS' | 'TAKE'; suit?: Suit }>> = {}
     if (!bidding) return m
@@ -185,7 +184,7 @@ export function GameTable({ snap, link, pending, chats, api, bindEvents, notice 
   const overGame = view.phase === 'GAME_OVER' && !held
 
   return (
-    <div className={`game-root mx-auto flex h-[100dvh] max-w-[640px] flex-col overflow-clip ${mounted ? '' : 'no-anim'}`}>
+    <div className="game-root mx-auto flex h-[100dvh] max-w-[640px] flex-col overflow-clip">
       <ConnectionBanner link={link} />
 
       {/* ── Bandeau : score, atout ── */}
@@ -230,8 +229,8 @@ export function GameTable({ snap, link, pending, chats, api, bindEvents, notice 
         {/* Centre : retourne pendant les enchères, pli en cours ensuite. */}
         <div className="absolute left-1/2 top-[46%] h-0 w-0">
           {bidding && view.turnedCard && (
-            <div className="deal-in absolute -translate-x-1/2 -translate-y-1/2 text-center">
-              <div className="turned-card mx-auto" style={{ width: 'var(--tw)', height: 'calc(var(--tw) * 1.4)' }}>
+            <div className="absolute -translate-x-1/2 -translate-y-1/2 text-center">
+              <div className={`turned-card mx-auto ${animate(`turned-${view.dealNumber}`) ? 'deal-in' : ''}`} style={{ width: 'var(--tw)', height: 'calc(var(--tw) * 1.4)' }}>
                 <CardFace card={view.turnedCard} fourColor={prefs.fourColor} className="h-full w-full drop-shadow-2xl" />
               </div>
               <p className="mt-1.5 whitespace-nowrap text-[11px] font-bold uppercase tracking-[0.14em] text-rb-paper/55">{view.phase === 'BIDDING_1' ? 'La retourne' : '2e tour : choisir l’atout'}</p>
@@ -244,7 +243,7 @@ export function GameTable({ snap, link, pending, chats, api, bindEvents, notice 
               return (
                 <div
                   key={cardId(card)}
-                  className={`trick-card absolute ${held?.collecting ? `collect collect-${wp}` : `fly-in from-${p}`}`}
+                  className={`trick-card absolute ${held?.collecting ? `collect collect-${wp}` : animate(cardId(card)) ? `fly-in from-${p}` : ''}`}
                   style={{ zIndex: i + 1, ['--tr' as string]: `${TRICK_ROT[p]}deg` }}
                 >
                   <div className={`trick-pos pos-${p}`}>

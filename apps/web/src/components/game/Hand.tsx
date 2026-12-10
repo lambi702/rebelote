@@ -63,7 +63,7 @@ export function Hand({ cards, playable, selected, disabled, fourColor, dealKey, 
 
   const n = cards.length
   // Les cartes des bords sont inclinées : on garde une marge pour que leurs coins restent à l'écran.
-  const spacing = n > 1 ? Math.min(cw * 0.66, (w - cw * 1.3 - 8) / (n - 1)) : 0
+  const spacing = n > 1 ? Math.min(cw * 0.64, (w - cw * 1.5 - 4) / (n - 1)) : 0
   const total = cw + spacing * (n - 1)
   const left0 = (w - total) / 2
   const ch = cw * 1.4
@@ -79,7 +79,7 @@ export function Hand({ cards, playable, selected, disabled, fourColor, dealKey, 
         const isSel = selected === id
         const lift = isSel ? 30 : playable && isPlayable ? 12 : 0
         const dy = dragY?.id === id ? Math.min(0, dragY.dy) : 0
-        const rot = off * (n > 6 ? 3.2 : 4)
+        const rot = off * (n > 6 ? 2.4 : 3.5)
         const arc = off * off * 1.2
         const freshIdx = fresh.has(id) ? [...fresh].indexOf(id) : -1
         return (

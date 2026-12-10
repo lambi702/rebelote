@@ -22,7 +22,7 @@ import {
 import { PERSONAS, type BotLevel, type ClientMsg, type ErrorCode, type PublicEvent, type SeatOccupant, type ServerMsg, type TableInfo, type TableStatus } from '@rebelote/shared'
 import { config } from './config'
 import { botAction } from './bots'
-import { appendEvent, createRematch, markFinished, markStarted, saveSeats, type LoadedGame, type SeatRecord, type StoredAction } from './store'
+import { appendEvent, createRematch, loadEventsAfter, markFinished, markStarted, saveSeats, type LoadedGame, type SeatRecord, type StoredAction } from './store'
 import { dealCommitment, dealSeedHex, seedBytes } from './seeds'
 
 export interface Conn {
@@ -301,7 +301,12 @@ export class Table {
     const prev = this.state!
     const next = apply(prev, action) // lève EngineError si illégal : rien n'est écrit
     const seq = this.seq + 1
-    await appendEvent(this.id, seq, { ...(action as StoredAction), ...(by ? { by } : {}) } as StoredAction)
+    try {
+      await appendEvent(this.id, seq, { ...(action as StoredAction), ...(by ? { by } : {}) } as StoredAction)
+    } catch (e) {
+      if (isDuplicate(e)) await this.catchUp()
+      throw e
+    }
     // Chrono : on décompte le temps du joueur qui vient d'agir.
     if (this.clocks && this.clocks.running === action.seat) {
       const c = this.clocks
@@ -358,6 +363,7 @@ export class Table {
     try {
       await appendEvent(this.id, seq, { type: 'NEXT_DEAL' })
     } catch (e) {
+      if (isDuplicate(e)) return this.catchUp()
       // Base indisponible : on retente dans 2 s (l'état n'a pas bougé).
       console.error(`[table ${this.code}] NEXT_DEAL non enregistré, nouvel essai`, e)
       this.continueTimer = setTimeout(() => void this.run(() => this.advanceDeal()), 2000)
@@ -509,6 +515,26 @@ export class Table {
     for (const c of this.conns) if (c !== except) c.send({ t: 'table', mySeat: this.seatOf(c.playerId), table })
   }
 
+  /**
+   * Le seq suivant existe déjà en base : un autre process a écrit cette partie
+   * (ne devrait pas arriver avec un seul process game). On rattrape le journal
+   * au lieu de boucler, puis on renvoie l'état complet à tout le monde.
+   */
+  private async catchUp() {
+    const rows = await loadEventsAfter(this.id, this.seq)
+    console.error(`[table ${this.code}] journal écrit ailleurs : rattrapage de ${rows.length} événement(s)`)
+    let st = this.state!
+    for (const e of rows) {
+      const a = e.action as StoredAction
+      st = a.type === 'NEXT_DEAL' ? nextDeal(st, dealSeed(this.gameSeed, st.dealNumber + 1)) : apply(st, stripBy(a))
+      this.seq = e.seq
+    }
+    this.state = st
+    this.continueInfo = null
+    for (const c of this.conns) this.sendState(c)
+    this.afterChange()
+  }
+
   /** Libère les minuteries (éviction ou arrêt du process). */
   dispose() {
     this.closed = true
@@ -525,3 +551,7 @@ function stripBy(a: Exclude<StoredAction, { type: 'NEXT_DEAL' }>): Action {
   return { type: 'PLAY', seat: a.seat as Seat, card: a.card as Card }
 }
 
+
+function isDuplicate(e: unknown) {
+  return typeof e === 'object' && e !== null && (e as { code?: string }).code === 'P2002'
+}

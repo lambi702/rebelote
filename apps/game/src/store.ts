@@ -65,6 +65,10 @@ export async function appendEvent(gameId: string, seq: number, action: StoredAct
   await prisma.gameEvent.create({ data: { gameId, seq, action: action as unknown as Prisma.InputJsonValue } })
 }
 
+export function loadEventsAfter(gameId: string, seq: number) {
+  return prisma.gameEvent.findMany({ where: { gameId, seq: { gt: seq } }, orderBy: { seq: 'asc' } })
+}
+
 export async function markStarted(gameId: string, dealer: number) {
   await prisma.game.update({ where: { id: gameId }, data: { status: 'PLAYING', startedAt: new Date(), dealer } })
 }
