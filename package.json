@@ -9,6 +9,8 @@
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm --filter @rebelote/tournament test",
     "test:db": "pnpm --filter @rebelote/web test:db",
-    "test:load": "pnpm --filter @rebelote/web test:load"
+    "test:load": "pnpm --filter @rebelote/web test:load",
+    "test:engine": "pnpm --filter @rebelote/engine test",
+    "test:bots": "pnpm --filter @rebelote/bots test"
   }
 }

@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@prisma/client": "^5.20.0",
+    "@rebelote/bots": "workspace:*",
     "@rebelote/engine": "workspace:*",
     "@rebelote/shared": "workspace:*",
     "jose": "^5.9.3",
