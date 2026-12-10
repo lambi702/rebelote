@@ -376,10 +376,6 @@ function permutations<T>(xs: T[]): T[][] {
   return out
 }
 
-/**
- * Trie une main pour l'affichage : couleurs alternées rouge/noir autant que possible,
- * atout à droite une fois connu, du plus fort au plus faible dans chaque couleur.
- */
 const suitOrderCache = new Map<string, Suit[]>()
 function displaySuitOrder(present: Suit[], trump: Suit | null): Suit[] {
   const key = present.join('') + (trump ?? '-')
@@ -402,6 +398,10 @@ function displaySuitOrder(present: Suit[], trump: Suit | null): Suit[] {
   return best
 }
 
+/**
+ * Trie une main pour l'affichage : couleurs alternées rouge/noir autant que possible,
+ * atout à droite une fois connu, du plus fort au plus faible dans chaque couleur.
+ */
 export function sortHand(hand: readonly Card[], trump: Suit | null): Card[] {
   const present = BASE_SUIT_ORDER.filter((s) => hand.some((c) => c.suit === s))
   const best = displaySuitOrder(present, trump)

@@ -10,6 +10,8 @@ package.json, pnpm-workspace.yaml, pnpm-lock.yaml   # pnpm 10 via corepack (`cor
 apps/web/                 # l'app Next.js (@rebelote/web) : prisma/, src/, scripts/
 packages/tournament/      # @rebelote/tournament : logique pure (ranking, pairing, bracket, prizes, validate-score, score-flow, config)
                           #   + scripts/test-tournament.ts (`pnpm test`)
+packages/engine/          # @rebelote/engine : règles de la belote, PUR et importable dans le navigateur (voir « Moteur »)
+packages/bots/            # @rebelote/bots : bots heuristiques Ginette / Dédé / Josiane (ne voient que la PlayerView)
 Dockerfile, docker-compose.yml, docker-entrypoint.sh  # build depuis la racine
 ```
 - `@rebelote/tournament` est importé en source TS (`@rebelote/tournament/ranking`, etc.) et transpilé par Next (`transpilePackages`). Aucune dépendance Prisma. Le déplacement n'a changé **aucune ligne** de logique ; la sortie de `pnpm test` est identique (hors la ligne de temps « pire temps … ms »).
@@ -21,11 +23,21 @@ corepack enable && pnpm install
 pnpm dev | pnpm build | pnpm start          # → apps/web
 pnpm typecheck                               # tsc --noEmit dans chaque paquet
 pnpm test                                    # pur, sans base
+pnpm test:engine                             # moteur : règles + 100 000 donnes aléatoires (~2 min ; DEALS=20000 pour aller vite)
+pnpm test:bots                               # tournoi de 2 000 parties entre bots (GAMES=600 pour aller vite)
 TEST_DATABASE_URL=postgresql://…/rebelote_test pnpm test:db
 BASE_URL=http://127.0.0.1:3123 pnpm test:load
 pnpm --filter @rebelote/web exec prisma migrate dev --name xxx
 ```
 Si `tsx` échoue en `EMFILE` (Better Auth charge beaucoup de modules), monter la limite : `ulimit -n 65536`.
+
+## Moteur de jeu (`packages/engine`, phase 1)
+- Contrat figé dans `src/types.ts` + signatures de `src/index.ts` ; conventions (graines, replay, redistribution, réserve) en tête de `src/index.ts`. Belote classique sans annonces (`announcements: true` lève une erreur).
+- **Graines** : `initialState(rules, gameSeed, dealer)` mélange avec `dealSeed(gameSeed, 1)` ; donne suivante = `nextDeal(state, dealSeed(gameSeed, state.dealNumber + 1))`. `replay` fait pareil avant chaque action. Redistribution (tous passent deux fois) gérée dans `apply`, sans graine externe.
+- Pur : pas de `node:crypto` (sha256 et xoshiro128** en TS), pas de `Math.random`, pas de date. `apply` ne mute jamais l'entrée (partage structurel : ne pas muter un état rendu).
+- Exports en plus du contrat : `legalCards`, `sortHand`, `cardPoints`, `cardStrength`, `trickWinner`, `fullDeck`, `sha256`, `xoshiro128ss`. `PlayerView.tricks?` (plis de la donne, publics) sert au comptage des bots.
+- Règles à retenir : on doit couper/surcouper sauf partenaire maître ; si on ne peut pas surcouper, on sous-coupe quand même (jouer atout) ; à l'atout on monte si possible, même sur le partenaire.
+- Bots (`@rebelote/bots`) : `chooseAction(view, 'ginette' | 'dede' | 'josiane', rng?)`. Seuils d'enchères de Josiane réglés avec `packages/bots/scripts/duel.ts`.
 
 ## Déploiement
 - Dossier `/opt/rebelote`, repo `lambi702/rebelote` (public, comme ferme-trophy). Déployé le 2026-12-09. La clé GitHub du serveur (`/root/.ssh/id_ed25519_github`) est une clé du **compte** lambi702 : elle a déjà accès au dépôt, et GitHub refuse de la rajouter comme deploy key (« key is already in use »).
