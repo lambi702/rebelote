@@ -1,18 +1,21 @@
 # La Rebelote ♠♥♦♣
 
+**Jouer à la belote en ligne entre amis** (une table, un lien, pas de compte) et organiser des **tournois de belote en bar**.
+
 Tournoi de belote en bar, par doublettes (de 6 à ~64), géré sur téléphone : **La Mêlée** (rondes à fenêtre glissante, sans revanche) puis deux tableaux à élimination directe, le **Tableau d’Atout** et le **Tableau de la Rebelote**. Les doublettes encodent leurs scores elles-mêmes (double validation), un grand écran fait l’ambiance, le staff tranche les litiges.
 
 ## Stack
-- Monorepo **pnpm** : `apps/web` (Next.js 14 App Router + TypeScript, Tailwind, DA « Tapis vert & comptoir ») et `packages/tournament` (logique de tournoi pure)
+- Monorepo **pnpm** : `apps/web` (Next.js 14 App Router + TypeScript, Tailwind, DA « Tapis vert & comptoir »), `apps/game` (serveur de jeu WebSocket autoritaire), `packages/engine` (règles de la belote, pur), `packages/bots` (Ginette, Dédé, Josiane), `packages/shared` (protocole WS + zod) et `packages/tournament` (logique de tournoi pure)
 - **PostgreSQL 16** + **Prisma** (migrations versionnées, `prisma migrate deploy` au démarrage du conteneur)
 - **Better Auth** pour les comptes (email + mot de passe ; lien magique, Google et Apple activés par variables d'environnement)
 - **SSE** pour le live, repli automatique en polling
-- Déploiement : Docker Compose (`web` + `db`) derrière Caddy, port local **8094**
+- Déploiement : Docker Compose (`web` + `game` + `db`) derrière Caddy, ports locaux **8094** (web) et **8092** (game, route `/ws`)
 
 ## Les interfaces
 | URL | Pour qui | Contenu |
 |---|---|---|
-| `/` | Tout le monde | Accueil : organiser un concours, prochains concours publics. |
+| `/` | Tout le monde | Accueil : **Jouer avec des amis** (crée une table), organiser un concours, prochains concours publics. |
+| `/table/{code}` | Invités par lien | Prénom (sans compte) → salle d'attente (sièges, bots, QR, Partager) → partie → revanche. |
 | `/concours` | Tout le monde | Annuaire des concours publics à venir, filtre par date. |
 | `/concours/nouveau` | Compte connecté | Assistant en 4 écrans : infos, format (préréglages), inscriptions, cagnotte ou lots. |
 | `/mes-concours`, `/compte` | Compte connecté | Ses concours ; profil, mot de passe, export des données, suppression. |
@@ -37,7 +40,9 @@ cp .env.example .env          # DATABASE_URL, JWT_SECRET, BETTER_AUTH_SECRET, BE
 cp .env apps/web/.env         # Prisma et Next lisent apps/web/.env
 pnpm --filter @rebelote/web exec prisma migrate deploy
 SEED_TEAMS=24 pnpm --filter @rebelote/web seed    # démo : JAMAIS en prod
-pnpm dev
+pnpm dev                      # web sur :3000
+GAME_WS_URL=ws://127.0.0.1:3001/ws pnpm dev       # (web) si le serveur de jeu tourne à part en dev
+pnpm dev:game                 # serveur de jeu sur :3001 (lit DATABASE_URL, JWT_SECRET)
 ```
 Démo : `/concours/demo`, organisateur `orga@rebelote.local` / `rebelote-demo`, arbitre « Arbitre » / `1234`.
 
@@ -46,6 +51,8 @@ Démo : `/concours/demo`, organisateur `orga@rebelote.local` / `rebelote-demo`, 
 pnpm test         # fonctions pures, sans base (appariement ×1000 tournois, tableaux 2→64, cagnotte, scores…)
 TEST_DATABASE_URL=postgresql://…/rebelote_test pnpm test:db   # concurrence, idempotence, droits, multi-concours, comptes
 BASE_URL=http://127.0.0.1:3123 pnpm test:load                 # 80 SSE + un tour entier encodé en même temps
+TEST_DATABASE_URL=postgresql://…/rebelote_test pnpm test:game # serveur de jeu : 4 clients jusqu'à 1001, coupure 30 s, kill -9 + replay, bots
+pnpm test:engine && pnpm test:bots                            # moteur et bots
 pnpm typecheck
 ```
 
