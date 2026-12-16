@@ -23,7 +23,8 @@ WORKDIR /app/apps/web
 RUN npx prisma generate
 RUN pnpm build
 
-# Même image pour `web` (Next, port 3000) et `game` (WebSocket, port 3001) :
-# le service game surcharge la commande (voir docker-compose.yml).
+# Même image pour `web` (Next, port 3000), `game` (WebSocket, port 3001) et
+# `migrate` (prisma migrate deploy) : ces deux derniers surchargent la commande
+# (voir docker-compose.yml). L'image seule n'applique donc aucune migration.
 EXPOSE 3000 3001
-CMD ["/app/docker-entrypoint.sh"]
+CMD ["pnpm", "start"]

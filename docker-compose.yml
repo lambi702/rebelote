@@ -14,9 +14,27 @@ services:
       timeout: 5s
       retries: 5
 
-  web:
-    # Contexte = racine du monorepo (apps/web + packages/*).
+  # One-shot : applique les migrations Prisma puis s'arrête. web et game ne
+  # démarrent que s'il a réussi (sinon game plante en P2021, table absente).
+  # C'est lui qui construit l'image commune aux trois services : les migrations
+  # appliquées sont donc toujours celles du code déployé. Un seul `build:`, car
+  # trois builds vers la même étiquette se marchent dessus (« already exists »).
+  migrate:
+    # Contexte = racine du monorepo (apps/* + packages/*).
     build: .
+    image: ${COMPOSE_PROJECT_NAME}-app
+    working_dir: /app/apps/web
+    command: ["npx", "prisma", "migrate", "deploy"]
+    environment:
+      DATABASE_URL: postgresql://rebelote:${DB_PASSWORD}@db:5432/rebelote
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  web:
+    image: ${COMPOSE_PROJECT_NAME}-app
+    pull_policy: never # construite par migrate
     environment:
       DATABASE_URL: postgresql://rebelote:${DB_PASSWORD}@db:5432/rebelote
       # Sessions PIN (arbitres sans compte, doublettes).
@@ -43,15 +61,18 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     ports:
       - "127.0.0.1:8094:3000"
     restart: unless-stopped
 
   # Serveur de jeu (WebSocket autoritaire). Un seul process : les tables vivent
   # en mémoire (pas de Redis tant qu'on n'a pas plusieurs process, écart 30).
-  # Caddy route /ws* vers lui (voir AGENTS.md). Les migrations sont appliquées par web.
+  # Caddy route /ws* vers lui (voir AGENTS.md). Les migrations sont appliquées par migrate.
   game:
-    build: .
+    image: ${COMPOSE_PROJECT_NAME}-app
+    pull_policy: never # construite par migrate
     working_dir: /app/apps/game
     command: ["node", "--import", "tsx", "src/main.ts"]
     environment:
@@ -64,6 +85,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     ports:
       - "127.0.0.1:8092:3001"
     healthcheck:

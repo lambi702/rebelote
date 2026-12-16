@@ -6,10 +6,10 @@ Tournoi de belote en bar, par doublettes (de 6 à ~64), géré sur téléphone :
 
 ## Stack
 - Monorepo **pnpm** : `apps/web` (Next.js 14 App Router + TypeScript, Tailwind, DA « Tapis vert & comptoir »), `apps/game` (serveur de jeu WebSocket autoritaire), `packages/engine` (règles de la belote, pur), `packages/bots` (Ginette, Dédé, Josiane), `packages/shared` (protocole WS + zod) et `packages/tournament` (logique de tournoi pure)
-- **PostgreSQL 16** + **Prisma** (migrations versionnées, `prisma migrate deploy` au démarrage du conteneur)
+- **PostgreSQL 16** + **Prisma** (migrations versionnées, `prisma migrate deploy` par le service `migrate`, avant `web` et `game`)
 - **Better Auth** pour les comptes (email + mot de passe ; lien magique, Google et Apple activés par variables d'environnement)
 - **SSE** pour le live, repli automatique en polling
-- Déploiement : Docker Compose (`web` + `game` + `db`) derrière Caddy, ports locaux **8094** (web) et **8092** (game, route `/ws`)
+- Déploiement : Docker Compose (`migrate` + `web` + `game` + `db`) derrière Caddy, ports locaux **8094** (web) et **8092** (game, route `/ws`)
 
 ## Les interfaces
 | URL | Pour qui | Contenu |

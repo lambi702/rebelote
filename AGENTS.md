@@ -14,7 +14,7 @@ packages/tournament/      # @rebelote/tournament : logique pure (ranking, pairin
 packages/engine/          # @rebelote/engine : règles de la belote, PUR et importable dans le navigateur (voir « Moteur »)
 packages/bots/            # @rebelote/bots : bots heuristiques Ginette / Dédé / Josiane (ne voient que la PlayerView)
 packages/shared/          # @rebelote/shared : protocole WS (types + zod), personnages des bots, messages rapides, aides de règles
-Dockerfile, docker-compose.yml, docker-entrypoint.sh  # build depuis la racine
+Dockerfile, docker-compose.yml  # build depuis la racine
 ```
 - `@rebelote/tournament` est importé en source TS (`@rebelote/tournament/ranking`, etc.) et transpilé par Next (`transpilePackages`). Aucune dépendance Prisma. Le déplacement n'a changé **aucune ligne** de logique ; la sortie de `pnpm test` est identique (hors la ligne de temps « pire temps … ms »).
 - `@rebelote/engine` et `@rebelote/shared` sont purs et importés tels quels par le navigateur (`transpilePackages`) et par `apps/game` (tsx).
@@ -60,19 +60,28 @@ Parcours : accueil → « Jouer avec des amis » (`POST /api/jeu/tables`, 1001 o
 ## Déploiement
 - Dossier `/opt/rebelote`, repo `lambi702/rebelote` (public, comme ferme-trophy). Déployé le 2026-12-09. La clé GitHub du serveur (`/root/.ssh/id_ed25519_github`) est une clé du **compte** lambi702 : elle a déjà accès au dépôt, et GitHub refuse de la rajouter comme deploy key (« key is already in use »).
 - Bloc Caddy ajouté en fin de `/etc/caddy/Caddyfile` (sauvegarde : `/etc/caddy/Caddyfile.bak-2026-12-09-avant-rebelote`), sans `encode` pour ne pas gêner le SSE.
-- Docker Compose `web` + `game` + `db` (Postgres 16), web sur **`127.0.0.1:8094:3000`**, game sur **`127.0.0.1:8092:3001`** (même image, commande surchargée) (8093 est déjà pris par godseye, 8095–8099 par finance/twin). Servi par le Caddy système sur **https://belote.lambi-house.be** (enregistrement A chez Hostinger, voir `/root/AGENTS.md`).
+- Docker Compose `migrate` (one-shot) + `web` + `game` + `db` (Postgres 16), web sur **`127.0.0.1:8094:3000`**, game sur **`127.0.0.1:8092:3001`** (8093 est déjà pris par godseye, 8095–8099 par finance/twin). Servi par le Caddy système sur **https://belote.lambi-house.be** (enregistrement A chez Hostinger, voir `/root/AGENTS.md`).
 - `.env` : `DB_PASSWORD`, `JWT_SECRET`, et depuis la v2 `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` ; facultatifs `SMTP_*`, `GOOGLE_*`, `APPLE_*` (jamais commité, voir `.env.example`).
-- `docker-entrypoint.sh` fait `cd apps/web`, applique `prisma migrate deploy` puis lance Next. Pas de daemon (contrairement à FT).
+- **Migrations** : le service `migrate` applique `prisma migrate deploy` puis s'arrête (`Exited (0)` est son état normal). `web` et `game` en dépendent (`service_completed_successfully`) : ils ne démarrent jamais sur une base en retard (c'était l'erreur P2021 du 2026-12-10). Pas de daemon (contrairement à FT).
+- **Une seule image**, `<projet>-app` (`rebelote-app` en prod), construite par `migrate` seul et réutilisée par `web` et `game`, qui surchargent ou gardent la commande. Ne pas remettre de `build:` sur les autres : des builds parallèles vers la même étiquette échouent (« already exists »). `docker compose build web` ne construit donc rien (« No services to build ») : utiliser `docker compose build`.
 - Comptes : chacun s'inscrit sur `/connexion`. En ligne de commande (sans SMTP, email marqué vérifié) : `docker compose exec web sh -c 'cd /app/apps/web && npx tsx scripts/create-admin.ts email "Prénom" [pseudo]'`.
 
 ```bash
-docker compose build web && docker compose up -d web       # déployer un changement
+# déployer un changement (recrée web ET game : vérifier d'abord qu'aucune partie n'est en cours)
+git pull
+docker compose build
+docker compose run --rm migrate    # si elle échoue, s'arrêter là : l'ancienne version tourne toujours
+docker compose up -d               # rejoue migrate (sans effet), puis démarre web et game
 ```
+- Ne pas sauter `run --rm migrate` : pendant `up -d`, les anciens conteneurs sont remplacés **avant** la migration, donc un échec à ce moment laisse le site arrêté.
+- Parties en cours : `docker compose exec db psql -U rebelote -c "select code, \"startedAt\" from \"Game\" where status='PLAYING'"`.
+- Une nouvelle migration s'applique pendant que l'ancienne version tourne encore : la garder compatible avec elle, ou arrêter `web` et `game` avant.
+- Web seul, sans toucher aux parties : `docker compose up -d web` à la place de la dernière ligne.
 
 ### Phase 1 : jeu en ligne (à faire une fois)
 1. Sauvegarde : `docker compose exec db pg_dump -U rebelote -Fc rebelote > /root/backups/rebelote/avant-phase1-$(date +%F-%H%M).dump`.
 2. `.env` : rien d'obligatoire (`GAME_TICKET_SECRET` facultatif, défaut `JWT_SECRET`). **Ne pas** mettre `GAME_WS_URL` en prod.
-3. `docker compose build && docker compose up -d` : web applique la migration `20261210153054_phase1_game` (3 tables neuves, aucune donnée touchée), puis le service `game` démarre sur **127.0.0.1:8092** (healthcheck `/health`).
+3. `docker compose build && docker compose up -d` : `migrate` applique la migration `20261210153054_phase1_game` (3 tables neuves, aucune donnée touchée), puis `web` et `game` démarrent, `game` sur **127.0.0.1:8092** (healthcheck `/health`).
 4. Caddy : dans le bloc `belote.lambi-house.be` (toujours **sans** `encode`), ajouter AVANT le `reverse_proxy` vers web :
 ```
 	@ws path /ws /ws/*
@@ -87,7 +96,7 @@ docker compose build web && docker compose up -d web       # déployer un change
 ### Passage v1 → v2 (à faire une fois)
 1. Sauvegarde : `docker compose exec db pg_dump -U rebelote -Fc rebelote > /root/backups/rebelote/avant-v2-$(date +%F-%H%M).dump`.
 2. Ajouter au `.env` : `BETTER_AUTH_SECRET=$(openssl rand -hex 32)` et `BETTER_AUTH_URL=https://belote.lambi-house.be` (SMTP/Google/Apple plus tard).
-3. `docker compose build web && docker compose up -d web` : l'entrypoint applique `20261210150000_v2_multi_tenant`.
+3. `docker compose build && docker compose up -d web` : `migrate` applique `20261210150000_v2_multi_tenant`.
 4. Vérifier : connexion sur `/connexion` avec l'email et le mot de passe v1 de l'organisateur, puis « Organiser un concours ».
 La migration **purge les données de tournoi** (voir écart 13) et garde les organisateurs.
 
